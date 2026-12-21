@@ -257,6 +257,14 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void sair() { moveTaskToBack(true); }
 
+        /** abre o discador do próprio telefone */
+        @JavascriptInterface
+        public void telefone() {
+            try {
+                startActivity(new Intent(Intent.ACTION_DIAL));
+            } catch (Exception e) { Log.w("MEEDRIVE", e); }
+        }
+
         @JavascriptInterface
         public void permitirNotificacoes() {
             startActivity(new Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"));

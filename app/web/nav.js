@@ -114,7 +114,9 @@ const Nav = (() => {
     paint: { 'line-color': cor, 'line-width': ['interpolate', ['linear'], ['zoom'], 12, fina, 17, larga] } });
   const desenhoRotas = () => ({ type: 'FeatureCollection', features: (rota ? [{ p: rota.pontos, sel: true }] : opcoes.map((o, k) => ({ p: o.pontos, sel: k === sel })))
     .sort((a, b) => a.sel - b.sel).map(o => ({ type: 'Feature', properties: { sel: o.sel }, geometry: { type: 'LineString', coordinates: o.p } })) });
+  let noMapa = false, radarEm = null, radarQuando = 0;
   function abrir() {
+    noMapa = true;
     if (mapa) return setTimeout(() => { mapa.resize(); pintar(); }, 30);
     if (document.querySelector('script[data-mapa]')) return;
     const css = document.createElement('link'); css.rel = 'stylesheet'; css.href = 'lib/maplibre-gl.css';
@@ -134,11 +136,11 @@ const Nav = (() => {
                 layout: { 'symbol-placement': 'line', 'text-field': ['get', 'name'], 'text-font': ['Noto Sans Regular'], 'text-size': 14 },
                 paint: { 'text-color': '#c2c7cf', 'text-halo-color': '#17191d', 'text-halo-width': 1.5 } }] } });
       } catch (e) { aviso = 'O mapa não abriu'; console.error(e.message); return; }
-      mapa.addControl(new maplibregl.AttributionControl({ compact: true }));
+      mapa.addControl(new maplibregl.AttributionControl({ compact: false }), 'bottom-left');
       const el = document.createElement('div');
       el.innerHTML = '<svg viewBox="0 0 40 44" style="width:40px;height:44px"><path d="M20 2l18 40-18-9-18 9z" style="fill:#fff;stroke:#000"/></svg>';
       seta = new maplibregl.Marker({ element: el, rotationAlignment: 'map' }).setLngLat(mapa.getCenter()).addTo(mapa);
-      mapa.on('load', () => { pintar(); acompanhar(); document.querySelectorAll('.maplibregl-compact-show').forEach(e => e.classList.remove('maplibregl-compact-show')); });
+      mapa.on('load', () => { pintar(); acompanhar(); });
       mapa.on('dragstart', () => { seguindo = false; });
     };
     document.head.append(css, js);
@@ -147,7 +149,7 @@ const Nav = (() => {
     if (!mapa || !eu || !seta) return;
     seta.setLngLat([eu.lon, eu.lat]).setRotation(eu.rumo || 0);
     if (seguindo && s.tela === 'nav') mapa.easeTo({ center: [eu.lon, eu.lat], bearing: eu.rumo === undefined ? mapa.getBearing() : eu.rumo,
-      zoom: Math.max(mapa.getZoom(), 16), offset: [0, 90], duration: 900, easing: t => t });
+      zoom: Math.max(mapa.getZoom(), 16), offset: [0, 60], duration: 900, easing: t => t });
   }
   function pintar() {
     if (!mapa || !window.maplibregl) return;
@@ -187,7 +189,7 @@ const Nav = (() => {
     falar('Vamos. ' + (o.manobras[0] ? o.manobras[0].instruction : ''));
     ir('nav');
   }
-  function encerrar() { pedidoRota++; rota = null; destino = null; parada = null; opcoes = []; radares = []; pistas = []; pintar(); ir('inicio'); }
+  function encerrar() { pedidoRota++; rota = null; destino = null; parada = null; opcoes = []; radares = []; pistas = []; radarEm = null; pintar(); ir(noMapa ? 'nav' : 'inicio'); }
   /** fora do caminho: recalcula; numa rota aprendida, leva de volta ao trajeto gravado */
   async function refazer() {
     const r = rota;
@@ -261,7 +263,7 @@ const Nav = (() => {
     }).join('') + '</div>';
   }
   function radarAFrente() {
-    if (!rota || !eu) return null;
+    if (!eu) return null;
     let perto = null;
     radares.forEach(r => {
       const d = metros([eu.lon, eu.lat], r.p);
@@ -269,6 +271,23 @@ const Nav = (() => {
       if (d < 800 && fora < 60 && (!perto || d < perto.d)) perto = { d, r };
     });
     return perto;
+  }
+
+  /** sem rota: radares ao redor, renovados a cada 700 m */
+  async function radaresPerto() {
+    const p = [eu.lon, eu.lat];
+    if (!motor() || Date.now() - radarQuando < 15000 || (radarEm && metros(p, radarEm) < 700)) return;
+    radarQuando = Date.now();
+    try {
+      const e = await overpass(`[out:json][timeout:20];node[highway=speed_camera](around:1500,${eu.lat.toFixed(5)},${eu.lon.toFixed(5)});out;`);
+      if (rota) return;
+      radarEm = p;
+      radares = e.map(x => ({ p: [x.lon, x.lat], limite: parseInt((x.tags || {}).maxspeed, 10) || 0 }));
+    } catch (erro) { /* tenta de novo depois */ }
+  }
+  function avisarRadar() {
+    const radar = radarAFrente();
+    if (radar && radar.d < 450 && !radar.r.dito) { radar.r.dito = true; falar('Radar à frente' + (radar.r.limite ? ', limite ' + radar.r.limite : '')); }
   }
 
   // ---------- categorias: ordenadas pelo desvio ----------
@@ -394,15 +413,16 @@ const Nav = (() => {
   const pintado = {};
   const por = (id, html) => { if (pintado[id] !== html) $(id).innerHTML = pintado[id] = html; };
   function painel() {
-    por('#n-topo', rota && rota.prox ? `<div class="card manobra col"><div>${flecha(rota.prox.type)}<div><b>${dist(rota.ate)}</b><span>${esc(rota.prox.rua)}</span></div></div>${motor() && rota.ate < 500 ? faixas(rota.prox.indice, rota.prox.type) : ''}</div>`
-      : `<div class="card manobra"><div><span>${esc(aviso || 'Seguindo para a rota')}</span></div></div>`);
+    por('#n-topo', rota && rota.prox ? `<div class="card manobra col"><div>${flecha(rota.prox.type)}<div><b>${dist(rota.ate)}</b><span>${esc(rota.prox.rua)}</span></div></div>${motor() && rota.ate < 500 ? faixas(rota.prox.indice, rota.prox.type) : ''}</div>` : '');
     const radar = radarAFrente();
     por('#n-lado', `<div class="card pil">${motor() && limite ? `<i class="limite">${limite}</i>` : ''}<div><b>${Math.round(eu ? eu.vel : 0)}</b>km/h</div></div>${radar ? `<div class="card pil radar">${i('radar')}<span>Radar<br>${dist(radar.d)}</span></div>` : ''}`);
     const resta = rota ? rota.resta || rota.tempo : 0;
     const hora = new Date(Date.now() + resta * 1000).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
-    por('#n-baixo', `<div class="cats">${b('voz', 'mic', 'Voz', 'grande on')}${s.v === 'bicicleta' || s.v === 'patinete' ? b('cat:Eletropostos', 'raio', 'Recarga') : b('cat:Postos', 'posto', 'Postos')}${b('cat:Comida', 'comida', 'Comida')}${b('cat:Estacionar', 'p', 'Estac.')}</div>
-      ${parada ? `<button class="card op" data-a="semparada">● ${esc(parada.nome)}<span>✕</span></button>` : ''}
-      <div class="card eta"><b>${rota ? hora : ''}</b><span>${rota ? minutos(resta) + '<br>' + dist(rota.falta || rota.metros) : ''}</span><button class="quad x" data-a="ir:destinos" aria-label="Parada">＋</button>${rota && rota.aprendida ? '<button class="quad x" data-a="ponto" aria-label="Salvar ponto">●</button>' : ''}<button class="quad x" data-a="ir:inicio" aria-label="Painel">${i(s.v)}</button><button class="quad" data-a="parar" aria-label="Encerrar">${i('x')}</button></div>`);
+    const atalhos = `<div class="cats">${b('voz', 'mic', 'Voz', 'grande on')}${s.v === 'bicicleta' || s.v === 'patinete' ? b('cat:Eletropostos', 'raio', 'Recarga') : b('cat:Postos', 'posto', 'Postos')}${b('cat:Comida', 'comida', 'Comida')}${b('cat:Estacionar', 'p', 'Estac.')}</div>`;
+    const sair = `<button class="quad x" data-a="ir:inicio" aria-label="Painel">${i(s.v)}</button>`;
+    por('#n-baixo', atalhos + (parada ? `<button class="card op" data-a="semparada">● ${esc(parada.nome)}<span>✕</span></button>` : '') + (rota
+      ? `<div class="card eta"><b>${hora}</b><span>${minutos(resta)} · ${dist(rota.falta || rota.metros)}</span><button class="quad x" data-a="ir:destinos" aria-label="Parada">＋</button>${rota.aprendida ? '<button class="quad x" data-a="ponto" aria-label="Salvar ponto">●</button>' : ''}${sair}<button class="quad" data-a="parar" aria-label="Encerrar">${i('x')}</button></div>`
+      : `<div class="card eta"><button class="para" data-a="ir:destinos">${i('ir')}${esc(aviso || 'Para onde?')}</button>${sair}</div>`));
   }
 
   // ---------- guia ----------
@@ -431,8 +451,7 @@ const Nav = (() => {
     const frase = m.verbal_pre_transition_instruction || m.instruction;
     if (rota.ate < perto && !rota.ditas['p' + k]) { rota.ditas['p' + k] = rota.ditas['c' + k] = true; falar(frase); }
     else if (rota.ate < cedo && !rota.ditas['c' + k]) { rota.ditas['c' + k] = true; falar('Em ' + dist(rota.ate).replace(' m', ' metros') + ', ' + frase); }
-    const radar = radarAFrente();
-    if (radar && radar.d < 450 && !radar.r.dito) { radar.r.dito = true; falar('Radar à frente' + (radar.r.limite ? ', limite ' + radar.r.limite : '')); }
+    avisarRadar();
   }
   async function limiteDaVia() {
     if (!motor() || eu.vel < 8 || Date.now() - consultado < 10000 || (onde && metros([eu.lon, eu.lat], onde) < 80)) return;
@@ -477,6 +496,8 @@ const Nav = (() => {
   return {
     abrir, entender, digitou, telaDestinos, telaRotas, resumo, painel,
     guiando: () => !!rota,
+    noMapa: () => noMapa,
+    saiu: () => { noMapa = false; },
     limite: () => limite,
     cor: () => { if (mapa && mapa.getLayer('rota')) mapa.setPaintProperty('rota', 'line-color', corRota()); },
     mudouVeiculo: () => { limite = 0; if (rota) refazer(); },
@@ -488,6 +509,7 @@ const Nav = (() => {
       if (primeira && mapa) mapa.jumpTo({ center: [g.lon, g.lat], zoom: 16 });
       if (g.idade > 15) return;
       if (rota) guiar();
+      else if (noMapa && s.tela === 'nav') { radaresPerto(); avisarRadar(); }
       registrar(); limiteDaVia(); acompanhar();
     },
     agir(c, x) {
@@ -506,7 +528,7 @@ const Nav = (() => {
       else if (c === 'opcoes') opc = !opc;
       else if (c === 'modo') { s.modo = x; opc = false; }
       else if (c === 'semparada') { parada = null; const d = rota.destino; rota = null; abrirDestino(d); }
-      else if (c === 'voltarnav') { q = ''; sugeridos = []; categoria = null; salvando = null; editando = null; aviso = ''; ir(rota ? 'nav' : 'inicio'); }
+      else if (c === 'voltarnav') { q = ''; sugeridos = []; categoria = null; salvando = null; editando = null; aviso = ''; ir(rota || noMapa ? 'nav' : 'inicio'); }
       else if (c === 'salvar' && destino) { const novo = { id: 'l' + Date.now(), nome: destino.nome.slice(0, 30), lat: destino.lat, lon: destino.lon, var: [] }; lugares.push(novo); destino = novo; salvar(); }
       else if (c === 'fixar' && o && o.aprendida) { const vai = !o.variacao.fixa; destino.var.forEach(v => v.fixa = false); o.variacao.fixa = vai; salvar(); }
       else if (c === 'apagar' && o && o.aprendida) { destino.var = destino.var.filter(v => v !== o.variacao); opcoes.splice(sel, 1); sel = 0; salvar(); pintar(); }
