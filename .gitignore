@@ -2,3 +2,7 @@ app/build/
 chave/
 *.jks
 senha.txt
+teste/*.html
+teste/*.js
+teste/lib/
+prints/

@@ -8,6 +8,12 @@ const Nav = (() => {
   let aviso = '', limite = 0, consultado = 0, onde = null, radares = [], pistas = [], seguindo = true, pedidoRota = 0, pedidoBusca = 0, espera = 0;
   let lugares = ler('meedrive.lugares', [{ id: 'casa', nome: 'Casa', var: [] }, { id: 'trab', nome: 'Trabalho', var: [] }]);
   const salvar = () => gravar('meedrive.lugares', lugares);
+  let recentes = ler('meedrive.recentes', []);
+  function lembrar(d) {
+    if (lugares.some(l => l.id === d.id)) return;          // favorito já aparece na lista
+    recentes = [{ nome: d.nome, lat: d.lat, lon: d.lon }].concat(recentes.filter(r => r.nome !== d.nome)).slice(0, 8);
+    gravar('meedrive.recentes', recentes);
+  }
 
   // ---------- perfil de cada veículo ----------
   function custo() {
@@ -19,9 +25,9 @@ const Nav = (() => {
     if (s.v === 'carro' && s.modo === 'Equilibrada') o.use_highways = .5;
     if (s.v === 'bicicleta' || s.v === 'patinete') {
       costing = 'bicycle';
-      o.use_roads = p['Preferir ciclovia'] ? .1 : .5;
-      o.use_hills = p['Evitar subida'] ? .05 : .5;
-      if (s.v === 'patinete') { o.cycling_speed = 20; o.bicycle_type = 'City'; o.avoid_bad_surfaces = .8; }
+      o.use_roads = p['Preferir ciclovia'] ? .35 : .6;
+      o.use_hills = p['Evitar subida'] ? .3 : .6;
+      if (s.v === 'patinete') { o.cycling_speed = 20; o.bicycle_type = 'City'; }
       if (s.modo === 'Mais curta') o.shortest = true;
     }
     if (s.v === 'a pé') { costing = 'pedestrian'; if (p['Evitar escada']) o.step_penalty = 600; if (p.Atalhos) o.walkway_factor = .8; }
@@ -102,6 +108,18 @@ const Nav = (() => {
       fora = fora.concat(bloqueio(lista[Math.min(k, lista.length - 1)])).slice(0, 40);
       try { juntar(await valhalla('route', Object.assign({ exclude_locations: fora }, base))); } catch (e) { break; }
     }
+    if (s.v === 'patinete' && lista.length) {
+      try {
+        const r = await valhalla('route', Object.assign({}, base, { costing: 'pedestrian', costing_options: { pedestrian: { step_penalty: 900 } } }));
+        const a = r.trip && montar(r.trip);
+        if (a && a.metros < Math.min.apply(null, lista.map(x => x.metros)) * .8) {
+          a.tempo = a.metros / (12 / 3.6);          // parte empurrando: média menor que a do patinete
+          a.nome = 'Atalho, empurrar na contramão';
+          lista.splice(2);
+          lista.unshift(a);               // é o que já vem escolhido
+        }
+      } catch (e) { /* fica sem o atalho */ }
+    }
     return lista;
   }
   const partida = () => { const de = { lat: eu.lat, lon: eu.lon }; if (eu.rumo !== undefined && eu.vel > 8) de.heading = Math.round(eu.rumo); return de; };
@@ -149,7 +167,7 @@ const Nav = (() => {
     if (!mapa || !eu || !seta) return;
     seta.setLngLat([eu.lon, eu.lat]).setRotation(eu.rumo || 0);
     if (seguindo && s.tela === 'nav') mapa.easeTo({ center: [eu.lon, eu.lat], bearing: eu.rumo === undefined ? mapa.getBearing() : eu.rumo,
-      zoom: Math.max(mapa.getZoom(), 16), offset: [0, 60], duration: 900, easing: t => t });
+      zoom: Math.max(mapa.getZoom(), 16), offset: [0, window.innerHeight < 560 ? 25 : 60], duration: 900, easing: t => t });
   }
   function pintar() {
     if (!mapa || !window.maplibregl) return;
@@ -165,6 +183,7 @@ const Nav = (() => {
 
   // ---------- escolher destino ----------
   async function abrirDestino(d) {
+    lembrar(d);
     destino = d; rota = null; parada = null; opcoes = []; sel = 0; categoria = null; q = ''; sugeridos = [];
     const pedido = ++pedidoRota;
     if (!eu) { aviso = 'Esperando o GPS'; return ir('rotas'); }
@@ -186,7 +205,7 @@ const Nav = (() => {
     rota = Object.assign({}, o, { destino, acumulado: medir(o.pontos), i: 0, fora: 0, calculada: Date.now(), ditas: {}, avisados: {} });
     seguindo = true; radares = []; pistas = [];
     buscarVia(rota);
-    falar('Vamos. ' + (o.manobras[0] ? o.manobras[0].instruction : ''));
+    falar('Vamos. ' + (o.nome.indexOf('Atalho') === 0 ? 'Na contramão, desça e empurre. ' : '') + (o.manobras[0] ? o.manobras[0].instruction : ''));
     ir('nav');
   }
   function encerrar() { pedidoRota++; rota = null; destino = null; parada = null; opcoes = []; radares = []; pistas = []; radarEm = null; pintar(); ir(noMapa ? 'nav' : 'inicio'); }
@@ -393,7 +412,8 @@ const Nav = (() => {
       const icone = l.id === 'casa' ? '⌂ ' : l.id === 'trab' ? '▣ ' : '★ ';
       if (editando === l.id && !travado()) return `<div class="par"><button data-a="aqui:${l.id}">Usar este local</button><button data-a="buscarpara:${l.id}">Buscar endereço</button>${l.id === 'casa' || l.id === 'trab' ? '' : `<button data-a="excluir:${l.id}">Excluir</button>`}</div>`;
       return `<div class="fav">${linha('lugar:' + l.id, icone + l.nome, l.lat ? l.det || '' : 'definir')}${travado() ? '' : `<button class="ed" data-a="ed:${l.id}" aria-label="Editar">✎</button>`}</div>`;
-    }).join('');
+    }).join('') + (travado() || !recentes.length ? '' : '<div class="sec">Recentes</div>' + recentes.map((r, k) =>
+      `<div class="fav">${linha('recente:' + k, r.nome, eu ? dist(metros([eu.lon, eu.lat], [r.lon, r.lat])) : '')}<button class="ed" data-a="apagarrecente:${k}" aria-label="Apagar ${esc(r.nome)}">✕</button></div>`).join(''));
   }
   const telaDestinos = () => `<div class="tela">
     <div class="busca"><button class="redondo" data-a="voltarnav" aria-label="Voltar">${i('volta')}</button>${travado() ? '<button class="card op" data-a="digitar" style="flex:1;min-width:0">Digitar (passageiro)</button>' : `<input id="q" placeholder="Para onde?" autocomplete="off" enterkeyhint="search" value="${esc(q)}">`}<button class="mic" data-a="voz" aria-label="Falar destino">${i('mic')}</button></div>
@@ -422,10 +442,11 @@ const Nav = (() => {
     const resta = rota ? rota.resta || rota.tempo : 0;
     const hora = new Date(Date.now() + resta * 1000).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
     const atalhos = `<div class="cats">${b('voz', 'mic', 'Voz', 'grande on')}${s.v === 'bicicleta' || s.v === 'patinete' ? b('cat:Eletropostos', 'raio', 'Recarga') : b('cat:Postos', 'posto', 'Postos')}${b('cat:Comida', 'comida', 'Comida')}${b('cat:Estacionar', 'p', 'Estac.')}</div>`;
+    const mais = `<button class="quad x so-externa" data-a="mais" aria-label="Mais">⋯</button>`;
     const sair = `<button class="quad x" data-a="ir:inicio" aria-label="Tela inicial">${i('casa')}</button>`;
     por('#n-baixo', atalhos + (parada ? `<button class="card op" data-a="semparada">● ${esc(parada.nome)}<span>✕</span></button>` : '') + (rota
-      ? `<div class="card eta"><b>${hora}</b><span>${minutos(resta)} · ${dist(rota.falta || rota.metros)}</span><button class="quad x" data-a="ir:destinos" aria-label="Parada">＋</button>${rota.aprendida ? '<button class="quad x" data-a="ponto" aria-label="Salvar ponto">●</button>' : ''}${sair}<button class="quad" data-a="parar" aria-label="Encerrar">${i('x')}</button></div>`
-      : `<div class="card eta"><button class="para" data-a="${travado() ? 'ir:destinos' : 'digitar'}">${i('ir')}${esc(s.local || (!eu ? 'Procurando local…' : aviso || 'Para onde?'))}</button>${sair}</div>`));
+      ? `<div class="card eta"><b>${hora}</b><span>${minutos(resta)} · ${dist(rota.falta || rota.metros)}</span>${mais}<button class="quad x extra" data-a="ir:destinos" aria-label="Parada">＋</button>${rota.aprendida ? '<button class="quad x extra" data-a="ponto" aria-label="Salvar ponto">●</button>' : ''}${sair}<button class="quad" data-a="parar" aria-label="Encerrar">${i('x')}</button></div>`
+      : `<div class="card eta"><button class="para" data-a="${travado() ? 'ir:destinos' : 'digitar'}">${i('ir')}${esc(s.local || (!eu ? 'Procurando local…' : aviso || 'Para onde?'))}</button>${mais}${sair}</div>`));
   }
 
   // ---------- guia ----------
@@ -520,6 +541,8 @@ const Nav = (() => {
       if (c === 'lugar') { aviso = ''; lugar(x); }
       else if (c === 'cat') procurar(x);
       else if (c === 'local') { if (achados[+x]) escolherLocal(achados[+x]); }
+      else if (c === 'recente') { if (recentes[+x]) usar(recentes[+x]); }
+      else if (c === 'apagarrecente') { recentes.splice(+x, 1); gravar('meedrive.recentes', recentes); }
       else if (c === 'sug') { if (sugeridos[+x]) usar(sugeridos[+x]); }
       else if (c === 'ed') { editando = x; }
       else if (c === 'aqui' && l) { if (!eu) aviso = 'Esperando o GPS'; else { Object.assign(l, { lat: eu.lat, lon: eu.lon, det: '', var: [] }); salvar(); } editando = null; }

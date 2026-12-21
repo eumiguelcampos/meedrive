@@ -170,6 +170,61 @@ body{padding:0;gap:0;display:block;height:100vh;overflow:hidden;min-height:0;bac
 .msg{font-size:19px;text-align:center;color:#a7aab1;padding:8px;flex:none}
 .foto{font-size:80px}
 .faixas b{font-size:30px;width:40px;text-align:center;color:#5c5f66}.faixas b.ok{color:#fff}
+.so-externa,#fone .so-externa{display:none}
+.h1{display:flex;flex-direction:column;gap:10px;flex:1;min-height:0}
+.bat{padding:8px 16px}.bat b{font-size:34px}
+.previa{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:15px!important}
+.atalhos button span,.cats4 span,.cats span,.veiculos span{white-space:nowrap}
+/* tela estreita: aperta espaço e texto secundário, não os botões */
+@media(max-width:380px){
+ .tela{padding-left:10px;padding-right:10px;gap:8px}
+ .atalhos{gap:6px}.atalhos button{font-size:13px}
+ .cats4{grid-template-columns:1fr 1fr}
+ .cores{grid-template-columns:repeat(3,1fr)}
+ .marca{font-size:20px}.marca img{height:26px}
+ .rota{padding:0 12px;gap:8px}.rota b{font-size:26px;min-width:78px}
+ .faixa b{font-size:17px}
+}
+/* tela externa do Flip (baixa e quase quadrada): um item por linha, rolando na vertical */
+@media(max-height:560px){
+ .tela{overflow-y:auto;scrollbar-width:none;padding:4px 10px 10px;gap:8px}
+ .tela>*,.h1>*{flex-shrink:0}
+ .topo{height:48px}.redondo{width:48px;height:48px}.topo h1{font-size:22px}
+ #t-home{display:block}
+ .h1{height:auto;min-height:calc(100% - 36px);gap:6px}
+ .h1 .topo{height:20px}.h1 .marca{display:none}.h1 .veic{margin:0 auto;font-size:13px}.h1 .veic svg{width:18px;height:18px}
+ .h1 .velo{flex:1 0 auto}.velo b{font-size:92px}.velo span{font-size:16px}.velo .limite{width:42px;height:42px;font-size:16px;border-width:5px}
+ .h1 .manobra{padding:4px 12px}.h1 .manobra svg{width:34px;height:34px}.h1 .manobra b{font-size:24px}.h1 .manobra span{font-size:14px}
+ .bat{padding:2px 12px}.bat b{font-size:26px}.bat small{display:inline;margin-left:8px}
+ .h1 .musica{display:flex;align-items:center;padding:6px;gap:6px}
+ .h1 .musica .faixa{flex:1;min-width:0}.h1 .musica .capa{display:none}
+ .h1 .musica .ctrl{margin:0;gap:6px;flex:none}
+ .h1 .musica .ctrl button{width:72px;height:72px}.h1 .musica .ctrl button:first-child{display:none}
+ .atalhos{display:flex;flex-direction:column;gap:8px;margin-top:8px}
+ .atalhos button,#fone .atalhos .so-externa{display:flex;flex-direction:row;justify-content:center;height:84px;flex:none;font-size:26px;gap:14px}
+ .atalhos svg{width:40px;height:40px}
+ .capa.capona{width:96px;height:96px}.centro h2{font-size:24px}.centro p{font-size:16px}
+ .lista{flex:none;overflow:visible}
+ .cta{position:sticky;bottom:0;height:72px}
+ .busca .redondo{width:52px}
+ .cats4{grid-template-columns:1fr 1fr}.cats4 button{height:72px}
+ #notif{top:0;bottom:0;left:0;right:0;border-radius:0;overflow-y:auto;padding:10px}
+ #notif header{margin-bottom:8px}#notif .dupla{grid-template-columns:1fr}#notif .dupla button{height:76px;font-size:24px;flex-shrink:0}
+ #t-chamada{padding:8px 10px;justify-content:center}#t-chamada .foto{width:76px;height:76px;font-size:36px}#t-chamada h2{font-size:28px;margin-top:6px}
+ #t-chamada .dupla button{height:128px;font-size:22px;gap:6px}
+ #voz{gap:14px;font-size:22px}#voz i{width:100px;height:100px}
+ .trava{gap:8px}.trava svg{width:48px;height:48px}
+ /* mapa: barra de baixo numa linha só; o resto abre em "⋯" */
+ #nav{padding-bottom:12px}
+ #fone #nav .so-externa{display:grid}
+ #nav .cats,#nav .eta .extra{display:none}
+ #fone.mais #nav .cats{display:grid;grid-template-columns:1fr 1fr}#fone.mais #nav .cats button{height:60px;font-size:13px}
+ #fone.mais #nav .eta .extra{display:grid}#nav .eta{flex-wrap:wrap}
+ #nav .manobra{margin:2px 6px 0;padding:2px 10px}#nav .manobra svg{width:30px;height:30px}#nav .manobra b{font-size:22px}#nav .manobra span{font-size:13px}
+ #nav .faixas{margin-top:2px;padding-top:2px}#nav .faixas b{font-size:20px;width:28px}
+ #nav .lado{margin-top:6px;gap:4px}#nav .pil{padding:2px 8px}#nav .pil b{font-size:24px}#nav .limite{width:40px;height:40px;font-size:15px}
+ #nav .pil.radar span{font-size:13px}#nav .pil.radar svg{width:24px;height:24px}
+}
 </style></head><body>
 <div id="fone"><main id="tela"><div id="conteudo"></div>
 <div id="nav" hidden><div id="mapa"></div><div id="n-topo" class="sobre"></div><div id="n-lado" class="lado sobre"></div><div id="n-baixo" class="baixo sobre"></div></div>

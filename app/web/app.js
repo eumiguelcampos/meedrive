@@ -36,15 +36,18 @@ function atividade() {
   return a ? `<div class="card ativ"><div><small>${esc(a.app)} · ${esc(a.titulo)}</small><b style="font-size:22px">${esc(a.texto)}</b></div></div>` : '';
 }
 
+/* a integração com a Tuya ainda não existe: o cartão não inventa número */
+const patinete = () => s.v === 'patinete' ? `<div class="card bat">${i('patinete')}<div>Bateria<small>Sem Tuya</small></div><b>--%</b></div>` : '';
+
 const T = {
-  inicio: () => `<div class="tela">
+  inicio: () => `<div class="tela" id="t-home"><div class="h1">
     <div class="topo"><span class="marca"><img src="mee.png" alt="mee">Drive</span><span class="veic">${i(s.v)}${nome(s.v)}</span></div>
     <div class="velo"><b data-vel>0</b><div class="linhav"><span data-sinal>km/h</span><i class="limite" data-limite hidden></i></div></div>
-    ${Nav.resumo()}${atividade()}
+    ${Nav.resumo()}${atividade()}${patinete()}
     ${s.novaVersao && !travado() ? `<button class="card op" data-a="atualizar">Atualizar<span style="color:var(--lar)">${esc(s.novaVersao)}</span></button>` : ''}
     ${s.acesso ? `<div class="card musica"><button class="faixa" data-a="ir:musica">${capa(s.musica)}<div><b>${esc(s.musica ? s.musica.titulo : 'Nada tocando')}</b><span>${esc(s.musica ? [s.musica.artista, s.musica.fonte].filter(Boolean).join(' · ') : '')}</span></div></button>${ctrl()}</div>`
       : `<button class="card op" data-a="permitir">Liberar música e mensagens${i('cadeado')}</button>`}
-    <div class="atalhos">${b('ir:nav', 'ir', 'Navegar', Nav.guiando() ? 'on' : ' ')}${b('assistente', 'mic', 'Voz', ' ')}${b('telefone', 'fone', 'Telefone', ' ')}${b('ir:config', 'gear', 'Ajustes', ' ')}</div></div>`,
+    </div><div class="atalhos">${b('ir:nav', 'ir', 'Navegar', Nav.guiando() ? 'on' : ' ')}${b('assistente', 'mic', 'Voz', ' ')}${b('lugar:casa', 'casa', 'Casa', 'so-externa')}${b('voz', 'ir', 'Falar destino', 'so-externa')}${b('telefone', 'fone', 'Telefone', ' ')}${b('ir:config', 'gear', 'Ajustes', ' ')}</div></div>`,
   musica: () => `<div class="tela">${topo('Música')}${capa(s.musica, 'capona')}
     <div class="centro"><h2>${esc(s.musica ? s.musica.titulo : 'Nada tocando')}</h2><p>${esc(s.musica ? s.musica.artista : '')}</p><p class="fonte">${esc(s.musica ? s.musica.fonte : '')}</p></div>
     <div class="empurra"></div>${ctrl()}<div class="empurra"></div></div>`,
@@ -67,7 +70,7 @@ function sobreposta() {
   if (s.ouvindo) return `<div id="voz"><i>${i('mic')}</i>Ouvindo…<button class="grande" data-a="cancelarvoz" style="width:240px">Cancelar</button></div>`;
   const m = s.notif;
   if (!m) return '';
-  return `<div class="card" id="notif"><header><div class="app">${i('msg')}</div><div><b>${esc(m.de)}</b><span>${esc(m.app)}</span></div><button class="redondo" data-a="fechar" aria-label="Fechar">${i('x')}</button></header>
+  return `<div class="card" id="notif"><header><div class="app">${i('msg')}</div><div><b>${esc(m.de)}</b><span>${esc(m.app)}</span>${travado() ? '' : `<span class="previa">${esc(m.texto)}</span>`}</div><button class="redondo" data-a="fechar" aria-label="Fechar">${i('x')}</button></header>
     ${s.rascunho ? `<div class="msg">“${esc(s.rascunho)}”</div><div class="dupla">${b('responder', 'mic', 'Refazer')}${b('enviar', 'ir', 'Enviar', 'grande on')}</div>`
       : `<div class="dupla">${b('ouvir', 'play', 'Ouvir')}${m.responde ? b('resp', 'mic', 'Responder', 'grande on') : ''}</div>`}
     ${s.resp && !s.rascunho ? `<div class="rapidas">${b('responder', '', 'Falar', ' ')}${['Estou a caminho', 'Chego em 10 min', 'Te ligo depois'].map(t => `<button data-a="rapida:${t}">${t}</button>`).join('')}
@@ -79,10 +82,12 @@ const feito = {};
 function trocar(chave, el, html) {
   const foco = document.activeElement;
   if (feito[chave] === html || (foco && foco.tagName === 'INPUT' && el.contains(foco))) return;
-  const rolagem = el.querySelector('#t-config, .lista'), y = rolagem ? rolagem.scrollTop : 0;
+  // mantém a rolagem enquanto a tela é a mesma
+  const mesma = feito[chave + 'tela'] === s.tela;
+  const antes = ['.tela', '.lista'].map(q => { const e = el.querySelector(q); return e ? e.scrollTop : 0; });
   el.innerHTML = feito[chave] = html;
-  const nova = el.querySelector('#t-config, .lista');
-  if (y && nova) nova.scrollTop = y;
+  feito[chave + 'tela'] = s.tela;
+  if (mesma) ['.tela', '.lista'].forEach((q, k) => { const e = el.querySelector(q); if (e) e.scrollTop = antes[k]; });
 }
 function desenha() {
   const f = $('#fone');
@@ -141,6 +146,7 @@ function enviar(texto) {
 
 function agir(a) {
   const p = a.indexOf(':'), c = p < 0 ? a : a.slice(0, p), x = p < 0 ? '' : a.slice(p + 1);
+  if (c !== 'mais') $('#fone').classList.remove('mais');
   if (c === 'ir') { if (x === 'inicio') Nav.saiu(); return ir(x); }
   if (c === 'telefone') {
     if (travado()) falar('Pare para discar, ou use o telefone do carro');
@@ -153,6 +159,7 @@ function agir(a) {
   else if (c === 'app') s.apps[x] = !s.apps[x];
   else if (c === 'falas') s.voz = !s.voz;
   else if (c === 'pass') s.pass = true;
+  else if (c === 'mais') { $('#fone').classList.toggle('mais'); return; }
   else if (c === 'midia') { if (N) N.midia(x); setTimeout(tique, 300); }
   else if (c === 'permitir') { if (N) N.permitirNotificacoes(); }
   else if (c === 'voz') return ditar(1);
