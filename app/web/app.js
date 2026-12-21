@@ -20,7 +20,7 @@ const s = {
     'a pé': { Atalhos: true, 'Evitar escada': false }
   }, guardado.pref),
   mov: false, pass: false, gps: null, musica: null, acesso: true, atividades: [], chamada: null,
-  notif: null, resp: false, rascunho: '', ouvindo: false, versao: N && N.versao ? N.versao() : '', novaVersao: ''
+  notif: null, resp: false, rascunho: '', ouvindo: false, versao: N && N.versao ? N.versao() : '', novaVersao: '', consulta: ''
 };
 const salvarAjustes = () => gravar('meedrive.ajustes', { v: s.v, cor: s.cor, voz: s.voz, modo: s.modo, apps: s.apps, pref: s.pref });
 const falar = t => { if (s.voz && N) N.falar(t); };
@@ -57,7 +57,7 @@ const T = {
     <div class="sec">Cor</div><div class="cores">${Object.keys(CORES).map(n => `<button class="${s.cor === n ? 'on' : ''}" style="background:${CORES[n][0]}" data-a="cor:${n}" aria-label="${n}"></button>`).join('')}</div>
     <div class="sec">Ler notificações</div><button class="card op" data-a="permitir">Acesso<span style="color:${s.acesso ? '#4cd27a' : '#ff6b5e'}">${s.acesso ? 'Liberado' : 'Liberar'}</span></button>
     ${Object.keys(s.apps).map(k => `<button class="card op ${s.apps[k] ? 'on' : ''}" data-a="app:${k}">${k}<i class="chave"></i></button>`).join('')}
-    <div class="sec">Versão ${esc(s.versao)}</div><button class="card op" data-a="${s.novaVersao ? 'atualizar' : 'procurar'}">${s.novaVersao ? 'Atualizar para ' + esc(s.novaVersao) : 'Procurar atualização'}</button>
+    <div class="sec">Versão ${esc(s.versao)}</div><button class="card op" data-a="${s.novaVersao ? 'atualizar' : 'procurar'}">${s.novaVersao ? 'Atualizar para ' + esc(s.novaVersao) : s.consulta || 'Procurar atualização'}</button>
     <div class="sobre-mee"><img src="mee.png" alt="mee"></div></div>`
 };
 
@@ -127,7 +127,12 @@ window.ditado = (pedido, texto) => {
   desenha();
 };
 /** chamado pelo nativo quando há Release mais nova */
-window.novaVersao = (v, manual) => { s.novaVersao = v; if (!v && manual) falar('Já está na última versão'); desenha(); };
+window.novaVersao = (v, manual) => {
+  s.novaVersao = v === 'erro' ? '' : v;
+  s.consulta = !manual || s.novaVersao ? '' : v === 'erro' ? 'Sem resposta do GitHub' : 'Já é a mais nova';
+  if (s.consulta) falar(s.consulta);
+  desenha();
+};
 function enviar(texto) {
   const ok = N && s.notif && N.responder(s.notif.id, texto);
   falar(ok ? 'Enviado' : 'Não foi possível enviar');

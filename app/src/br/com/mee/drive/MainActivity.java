@@ -262,7 +262,7 @@ public class MainActivity extends Activity {
                     String v = "";
                     try {
                         v = Atualizador.procurar(atual);
-                    } catch (Exception e) { Log.w("MEEDRIVE", "procurar atualização: " + e); }
+                    } catch (Exception e) { Log.w("MEEDRIVE", "procurar atualização: " + e); v = "erro"; }
                     final String nova = v;
                     runOnUiThread(new Runnable() {
                         public void run() { web.evaluateJavascript("window.novaVersao(" + JSONObject.quote(nova) + "," + manual + ")", null); }

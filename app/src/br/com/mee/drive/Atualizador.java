@@ -30,7 +30,7 @@ public class Atualizador extends BroadcastReceiver {
         c.setConnectTimeout(8000);
         c.setReadTimeout(8000);
         c.setRequestProperty("User-Agent", "meeDrive");
-        if (c.getResponseCode() != 200) return "";
+        if (c.getResponseCode() != 200) throw new java.io.IOException("GitHub respondeu " + c.getResponseCode());
         ByteArrayOutputStream o = new ByteArrayOutputStream();
         try (InputStream in = c.getInputStream()) {
             byte[] b = new byte[8192];
