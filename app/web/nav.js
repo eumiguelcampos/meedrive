@@ -383,6 +383,7 @@ const Nav = (() => {
   }
 
   // ---------- telas ----------
+  const inicio = () => `<button class="card op" data-a="ir:inicio" style="justify-content:center;gap:12px">${i('casa')}Início</button>`;
   const linha = (a, titulo, det, fim) => `<button class="card rota" data-a="${a}"><span>${esc(titulo)}${det ? `<small>${esc(det)}</small>` : ''}</span>${fim || ''}</button>`;
   function lista() {
     const msg = aviso ? `<div class="msg">${esc(aviso)}</div>` : '';
@@ -395,17 +396,19 @@ const Nav = (() => {
     }).join('');
   }
   const telaDestinos = () => `<div class="tela">
-    <div class="busca"><button class="redondo" data-a="voltarnav" aria-label="Voltar">${i('volta')}</button>${travado() ? '<input placeholder="Fale o destino" disabled>' : `<input id="q" placeholder="Para onde?" autocomplete="off" enterkeyhint="search" value="${esc(q)}">`}<button class="mic" data-a="voz" aria-label="Falar destino">${i('mic')}</button></div>
+    <div class="busca"><button class="redondo" data-a="voltarnav" aria-label="Voltar">${i('volta')}</button>${travado() ? '<button class="card op" data-a="digitar" style="flex:1;min-width:0">Digitar (passageiro)</button>' : `<input id="q" placeholder="Para onde?" autocomplete="off" enterkeyhint="search" value="${esc(q)}">`}<button class="mic" data-a="voz" aria-label="Falar destino">${i('mic')}</button></div>
     <div class="cats4">${Object.keys(CATS).map(c => b('cat:' + c, CATS[c][0], c, 'grande ' + (categoria === c ? 'on' : ''))).join('')}</div>
     <div class="lista" id="sug">${lista()}</div>
     ${travado() || q || categoria || rota ? '' : `<button class="card op" data-a="opcoes">Opções de rota<span>${s.modo}</span></button>`}
-    ${opc && !travado() ? `<div class="opc">${['Mais rápida', 'Mais curta', 'Equilibrada'].map(m => `<button class="${s.modo === m ? 'on' : ''}" data-a="modo:${m}">${m}</button>`).join('')}</div>` : ''}</div>`;
+    ${opc && !travado() ? `<div class="opc">${['Mais rápida', 'Mais curta', 'Equilibrada'].map(m => `<button class="${s.modo === m ? 'on' : ''}" data-a="modo:${m}">${m}</button>`).join('')}</div>` : ''}
+    ${inicio()}</div>`;
   function telaRotas() {
     const salvo = destino && lugares.some(l => l.id === destino.id), o = opcoes[sel];
     return `<div class="tela"><div class="topo"><button class="redondo" data-a="ir:destinos" aria-label="Voltar">${i('volta')}</button><h1>${esc(destino ? destino.nome.slice(0, 16) : 'Rotas')}</h1>${!destino || salvo || travado() ? '<span style="width:56px"></span>' : '<button class="redondo" data-a="salvar" aria-label="Salvar local">★</button>'}</div>
     ${aviso ? `<div class="msg">${esc(aviso)}</div>` : ''}<div class="lista">${opcoes.map((x, k) => `<button class="card rota ${k === sel ? 'on' : ''}" data-a="sel:${k}"><b>${minutos(x.tempo)}</b><span>${x.variacao && x.variacao.fixa ? '📌 ' : ''}${esc(x.nome)}<small class="${x.aprendida ? 'apr' : ''}">${dist(x.metros)}${x.aprendida ? ' · aprendida' : ''}</small></span></button>`).join('')}
     ${o && o.aprendida && !travado() ? `<div class="par"><button data-a="fixar">${o.variacao.fixa ? 'Desafixar' : 'Fixar'}</button><button data-a="apagar">Apagar</button></div>` : ''}</div>
-    ${opcoes.length ? '<button class="cta" data-a="iniciar">Iniciar</button>' : ''}</div>`;
+    ${opcoes.length ? '<button class="cta" data-a="iniciar">Iniciar</button>' : ''}
+    ${inicio()}</div>`;
   }
   const GIRO = { 9: 45, 10: 90, 11: 135, 12: 180, 13: 180, 14: -135, 15: -90, 16: -45, 18: 45, 19: -45, 20: 45, 21: -45, 23: 30, 24: -30 };
   const flecha = tipo => `<svg viewBox="0 0 24 24" style="transform:rotate(${GIRO[tipo] || 0}deg)"><path d="M12 21V4M5 11l7-7 7 7"/></svg>`;
@@ -419,10 +422,10 @@ const Nav = (() => {
     const resta = rota ? rota.resta || rota.tempo : 0;
     const hora = new Date(Date.now() + resta * 1000).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
     const atalhos = `<div class="cats">${b('voz', 'mic', 'Voz', 'grande on')}${s.v === 'bicicleta' || s.v === 'patinete' ? b('cat:Eletropostos', 'raio', 'Recarga') : b('cat:Postos', 'posto', 'Postos')}${b('cat:Comida', 'comida', 'Comida')}${b('cat:Estacionar', 'p', 'Estac.')}</div>`;
-    const sair = `<button class="quad x" data-a="ir:inicio" aria-label="Painel">${i(s.v)}</button>`;
+    const sair = `<button class="quad x" data-a="ir:inicio" aria-label="Tela inicial">${i('casa')}</button>`;
     por('#n-baixo', atalhos + (parada ? `<button class="card op" data-a="semparada">● ${esc(parada.nome)}<span>✕</span></button>` : '') + (rota
       ? `<div class="card eta"><b>${hora}</b><span>${minutos(resta)} · ${dist(rota.falta || rota.metros)}</span><button class="quad x" data-a="ir:destinos" aria-label="Parada">＋</button>${rota.aprendida ? '<button class="quad x" data-a="ponto" aria-label="Salvar ponto">●</button>' : ''}${sair}<button class="quad" data-a="parar" aria-label="Encerrar">${i('x')}</button></div>`
-      : `<div class="card eta"><button class="para" data-a="ir:destinos">${i('ir')}${esc(aviso || 'Para onde?')}</button>${sair}</div>`));
+      : `<div class="card eta"><button class="para" data-a="${travado() ? 'ir:destinos' : 'digitar'}">${i('ir')}${esc(s.local || (!eu ? 'Procurando local…' : aviso || 'Para onde?'))}</button>${sair}</div>`));
   }
 
   // ---------- guia ----------

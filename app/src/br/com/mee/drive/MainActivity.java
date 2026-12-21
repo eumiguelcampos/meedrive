@@ -90,12 +90,24 @@ public class MainActivity extends Activity {
         ligar();
     }
 
+    private boolean temLocal() {
+        return checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                || checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+    }
+
     private void ligar() {
-        if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED)
-            startForegroundService(new Intent(this, Conducao.class));
+        if (temLocal()) startForegroundService(new Intent(this, Conducao.class));
     }
 
     @Override public void onRequestPermissionsResult(int c, String[] p, int[] r) { ligar(); }
+
+    /** voltou para a frente: o reconhecimento já acabou, a tela não pode continuar em "Ouvindo" */
+    @Override
+    protected void onResume() {
+        super.onResume();
+        ligar();   // a localização pode ter sido liberada ou ligada lá nos ajustes do Android
+        if (web != null) web.evaluateJavascript("window.fimDaVoz && fimDaVoz()", null);
+    }
 
     @Override public void onBackPressed() { web.evaluateJavascript("window.voltar && voltar()", null); }
 
@@ -111,8 +123,9 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int pedido, int resultado, Intent dados) {
         ArrayList<String> ditado = resultado == RESULT_OK && dados != null ? dados.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS) : null;
-        if (ditado == null || ditado.isEmpty()) return;
-        web.evaluateJavascript("window.ditado(" + pedido + "," + JSONObject.quote(ditado.get(0)) + ")", null);
+        // cancelado ou sem fala: avisa a tela mesmo assim, para ela não ficar em "Ouvindo"
+        String texto = ditado == null || ditado.isEmpty() ? "" : ditado.get(0);
+        web.evaluateJavascript("window.ditado(" + pedido + "," + JSONObject.quote(texto) + ")", null);
     }
 
     private MediaController tocando() {
@@ -148,6 +161,10 @@ public class MainActivity extends Activity {
                 JSONObject j = Ouvinte.estado();
                 String lista = Settings.Secure.getString(getContentResolver(), "enabled_notification_listeners");
                 j.put("acesso", lista != null && lista.contains(getPackageName() + "/"));
+                if (!temLocal()) j.put("local", "Permita a localização");
+                else if (!((android.location.LocationManager) getSystemService(LOCATION_SERVICE)).isProviderEnabled("gps")
+                        && !((android.location.LocationManager) getSystemService(LOCATION_SERVICE)).isProviderEnabled("network"))
+                    j.put("local", "Ligue a localização do celular");
                 Location l = Conducao.posicao;
                 if (l != null) {
                     JSONObject g = new JSONObject().put("lat", l.getLatitude()).put("lon", l.getLongitude())
@@ -188,6 +205,9 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void falar(String texto) { if (voz != null) voz.speak(texto, TextToSpeech.QUEUE_ADD, null, "mee"); }
+
+        @JavascriptInterface
+        public void cancelarDitado(int pedido) { finishActivity(pedido); }
 
         @JavascriptInterface
         public boolean ditar(final int pedido) {
@@ -256,6 +276,18 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void sair() { moveTaskToBack(true); }
+
+        /** abre o assistente de voz configurado no telefone */
+        @JavascriptInterface
+        public boolean assistente() {
+            for (String acao : new String[] { Intent.ACTION_VOICE_COMMAND, Intent.ACTION_ASSIST }) {
+                try {
+                    startActivity(new Intent(acao).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                    return true;
+                } catch (Exception e) { Log.w("MEEDRIVE", "assistente: " + e); }
+            }
+            return false;
+        }
 
         /** abre o discador do próprio telefone */
         @JavascriptInterface

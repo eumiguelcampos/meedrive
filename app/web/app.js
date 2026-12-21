@@ -44,7 +44,7 @@ const T = {
     ${s.novaVersao && !travado() ? `<button class="card op" data-a="atualizar">Atualizar<span style="color:var(--lar)">${esc(s.novaVersao)}</span></button>` : ''}
     ${s.acesso ? `<div class="card musica"><button class="faixa" data-a="ir:musica">${capa(s.musica)}<div><b>${esc(s.musica ? s.musica.titulo : 'Nada tocando')}</b><span>${esc(s.musica ? [s.musica.artista, s.musica.fonte].filter(Boolean).join(' · ') : '')}</span></div></button>${ctrl()}</div>`
       : `<button class="card op" data-a="permitir">Liberar música e mensagens${i('cadeado')}</button>`}
-    <div class="atalhos">${b('ir:nav', 'ir', 'Navegar', Nav.guiando() ? 'on' : ' ')}${b('voz', 'mic', 'Voz', ' ')}${b('telefone', 'fone', 'Telefone', ' ')}${b('ir:config', 'gear', 'Ajustes', ' ')}</div></div>`,
+    <div class="atalhos">${b('ir:nav', 'ir', 'Navegar', Nav.guiando() ? 'on' : ' ')}${b('assistente', 'mic', 'Voz', ' ')}${b('telefone', 'fone', 'Telefone', ' ')}${b('ir:config', 'gear', 'Ajustes', ' ')}</div></div>`,
   musica: () => `<div class="tela">${topo('Música')}${capa(s.musica, 'capona')}
     <div class="centro"><h2>${esc(s.musica ? s.musica.titulo : 'Nada tocando')}</h2><p>${esc(s.musica ? s.musica.artista : '')}</p><p class="fonte">${esc(s.musica ? s.musica.fonte : '')}</p></div>
     <div class="empurra"></div>${ctrl()}<div class="empurra"></div></div>`,
@@ -64,7 +64,7 @@ const T = {
 function sobreposta() {
   if (s.chamada !== null) return `<div class="tela" id="t-chamada" style="position:absolute;left:0;top:0;right:0;bottom:0;z-index:20"><div class="foto">${esc((s.chamada || '?').charAt(0))}</div><h2>${esc(s.chamada || 'Chamada')}</h2><div class="empurra"></div>
     <div class="dupla"><button class="nao" data-a="chamada:0">${i('x')}Recusar</button><button class="sim" data-a="chamada:1">${i('fone')}Atender</button></div></div>`;
-  if (s.ouvindo) return `<div id="voz"><i>${i('mic')}</i>Ouvindo…</div>`;
+  if (s.ouvindo) return `<div id="voz"><i>${i('mic')}</i>Ouvindo…<button class="grande" data-a="cancelarvoz" style="width:240px">Cancelar</button></div>`;
   const m = s.notif;
   if (!m) return '';
   return `<div class="card" id="notif"><header><div class="app">${i('msg')}</div><div><b>${esc(m.de)}</b><span>${esc(m.app)}</span></div><button class="redondo" data-a="fechar" aria-label="Fechar">${i('x')}</button></header>
@@ -97,7 +97,7 @@ function desenha() {
   const vel = $('[data-vel]');
   if (vel) {
     vel.textContent = Math.round(s.gps ? s.gps.vel : 0);
-    $('[data-sinal]').textContent = s.gps && s.gps.idade < 15 ? 'km/h' : 'Sem GPS';
+    $('[data-sinal]').textContent = s.gps && s.gps.idade < 15 ? 'km/h' : s.local || 'Procurando local';
     const l = $('[data-limite]');
     l.hidden = !(motor() && Nav.limite());
     l.textContent = Nav.limite() || '';
@@ -107,6 +107,7 @@ function desenha() {
 function soltar() { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); }
 function ir(t) { soltar(); s.tela = t; if (t === 'nav') Nav.abrir(); desenha(); }
 window.voltar = () => {
+  if (s.ouvindo) return agir('cancelarvoz');
   if (s.notif) { fechar(); return desenha(); }
   if (s.tela === 'inicio') return N && N.sair();
   if (s.tela === 'nav') { Nav.saiu(); return ir('inicio'); }
@@ -118,6 +119,7 @@ function ditar(pedido) {
   else falar('Ditado indisponível');
   desenha();
 }
+window.fimDaVoz = () => { if (s.ouvindo) { s.ouvindo = false; desenha(); } };
 window.ditado = (pedido, texto) => {
   s.ouvindo = false;
   if (texto && pedido === 2) s.rascunho = texto;          // resposta: mostra antes de enviar
@@ -149,6 +151,13 @@ function agir(a) {
   else if (c === 'midia') { if (N) N.midia(x); setTimeout(tique, 300); }
   else if (c === 'permitir') { if (N) N.permitirNotificacoes(); }
   else if (c === 'voz') return ditar(1);
+  else if (c === 'assistente') { if (N && !N.assistente()) falar('Assistente indisponível'); return; }
+  else if (c === 'cancelarvoz') { s.ouvindo = false; if (N) { N.cancelarDitado(1); N.cancelarDitado(2); } }
+  else if (c === 'digitar') {
+    s.pass = true; if (s.tela !== 'destinos') s.tela = 'destinos';
+    desenha(); if ($('#q')) $('#q').focus();
+    return;
+  }
   else if (c === 'ouvir') falar(s.notif.de + ': ' + s.notif.texto);
   else if (c === 'resp') s.resp = !s.resp;
   else if (c === 'responder') { s.rascunho = ''; return ditar(2); }
@@ -180,6 +189,7 @@ function tique() {
   try { e = JSON.parse(N.estado()); } catch (erro) { return; }
   s.acesso = !!e.acesso;
   s.gps = e.gps || null;
+  s.local = e.local || '';
   s.musica = e.musica || null;
   s.atividades = e.atividades || [];
   // em movimento: entra acima de 6 km/h, sai depois de 5 s quase parado (a pé não trava)
