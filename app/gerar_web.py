@@ -36,6 +36,7 @@ body{padding:0;gap:0;display:block;height:100vh;overflow:hidden;min-height:0;bac
 .msg{font-size:19px;text-align:center;color:#a7aab1;padding:8px;flex:none}
 .foto{font-size:80px}
 .faixas b{font-size:30px;width:40px;text-align:center;color:#5c5f66}.faixas b.ok{color:#fff}
+.centrar{width:60px;height:60px;padding:0;display:grid;place-items:center;color:var(--lar);pointer-events:auto}.centrar svg{width:32px;height:32px}
 .so-externa,#fone .so-externa{display:none}
 .h1{display:flex;flex-direction:column;gap:10px;flex:1;min-height:0}
 .bat{padding:8px 16px}.bat b{font-size:34px}
@@ -89,6 +90,7 @@ body{padding:0;gap:0;display:block;height:100vh;overflow:hidden;min-height:0;bac
  #nav .manobra{margin:2px 6px 0;padding:2px 10px}#nav .manobra svg{width:30px;height:30px}#nav .manobra b{font-size:22px}#nav .manobra span{font-size:13px}
  #nav .faixas{margin-top:2px;padding-top:2px}#nav .faixas b{font-size:20px;width:28px}
  #nav .lado{margin-top:6px;gap:4px}#nav .pil{padding:2px 8px}#nav .pil b{font-size:24px}#nav .limite{width:40px;height:40px;font-size:15px}
+ #nav .centrar{width:52px;height:52px}
  #nav .pil.radar span{font-size:13px}#nav .pil.radar svg{width:24px;height:24px}
 }
 '''

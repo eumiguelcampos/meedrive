@@ -159,10 +159,13 @@ const Nav = (() => {
       el.innerHTML = '<svg viewBox="0 0 40 44" style="width:40px;height:44px"><path d="M20 2l18 40-18-9-18 9z" style="fill:#fff;stroke:#000"/></svg>';
       seta = new maplibregl.Marker({ element: el, rotationAlignment: 'map' }).setLngLat(mapa.getCenter()).addTo(mapa);
       mapa.on('load', () => { pintar(); acompanhar(); });
-      mapa.on('dragstart', () => { seguindo = false; });
+      // qualquer gesto da pessoa (arrastar, pinça, girar) solta o mapa e mostra o botão de centralizar
+      const soltar = e => { if (e.originalEvent && seguindo) { seguindo = false; desenha(); } };
+      ['dragstart', 'zoomstart', 'rotatestart', 'pitchstart'].forEach(n => mapa.on(n, soltar));
     };
     document.head.append(css, js);
   }
+  const MIRA = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2" fill="currentColor"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg>';
   function acompanhar() {
     if (!mapa || !eu || !seta) return;
     seta.setLngLat([eu.lon, eu.lat]).setRotation(eu.rumo || 0);
@@ -438,7 +441,7 @@ const Nav = (() => {
   function painel() {
     por('#n-topo', rota && rota.prox ? `<div class="card manobra col"><div>${flecha(rota.prox.type)}<div><b>${dist(rota.ate)}</b><span>${esc(rota.prox.rua)}</span></div></div>${motor() && rota.ate < 500 ? faixas(rota.prox.indice, rota.prox.type) : ''}</div>` : '');
     const radar = radarAFrente();
-    por('#n-lado', `<div class="card pil">${motor() && limite ? `<i class="limite">${limite}</i>` : ''}<div><b>${Math.round(eu ? eu.vel : 0)}</b>km/h</div></div>${radar ? `<div class="card pil radar">${i('radar')}<span>Radar<br>${dist(radar.d)}</span></div>` : ''}`);
+    por('#n-lado', `<div class="card pil">${motor() && limite ? `<i class="limite">${limite}</i>` : ''}<div><b>${Math.round(eu ? eu.vel : 0)}</b>km/h</div></div>${radar ? `<div class="card pil radar">${i('radar')}<span>Radar<br>${dist(radar.d)}</span></div>` : ''}${seguindo ? '' : `<button class="card centrar" data-a="centralizar" aria-label="Centralizar">${MIRA}</button>`}`);
     const resta = rota ? rota.resta || rota.tempo : 0;
     const hora = new Date(Date.now() + resta * 1000).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
     const atalhos = `<div class="cats">${b('voz', 'mic', 'Voz', 'grande on')}${s.v === 'bicicleta' || s.v === 'patinete' ? b('cat:Eletropostos', 'raio', 'Recarga') : b('cat:Postos', 'posto', 'Postos')}${b('cat:Comida', 'comida', 'Comida')}${b('cat:Estacionar', 'p', 'Estac.')}</div>`;
@@ -543,6 +546,7 @@ const Nav = (() => {
       else if (c === 'local') { if (achados[+x]) escolherLocal(achados[+x]); }
       else if (c === 'recente') { if (recentes[+x]) usar(recentes[+x]); }
       else if (c === 'apagarrecente') { recentes.splice(+x, 1); gravar('meedrive.recentes', recentes); }
+      else if (c === 'centralizar') { seguindo = true; acompanhar(); desenha(); }
       else if (c === 'sug') { if (sugeridos[+x]) usar(sugeridos[+x]); }
       else if (c === 'ed') { editando = x; }
       else if (c === 'aqui' && l) { if (!eu) aviso = 'Esperando o GPS'; else { Object.assign(l, { lat: eu.lat, lon: eu.lon, det: '', var: [] }); salvar(); } editando = null; }
