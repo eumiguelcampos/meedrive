@@ -1,0 +1,195 @@
+/* Telas do meeDrive. O nativo (window.Mee) entrega GPS, música e notificações uma vez por segundo. */
+'use strict';
+const $ = s => document.querySelector(s), N = window.Mee;
+const i = n => `<svg viewBox="0 0 24 24">${P[n]}</svg>`;
+const esc = t => String(t).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+const ler = (k, padrao) => { try { return JSON.parse(localStorage.getItem(k)) || padrao; } catch (e) { return padrao; } };
+const gravar = (k, v) => localStorage.setItem(k, JSON.stringify(v));
+const CORES = { Laranja: ['#ff5a0a', '#fff'], Vermelho: ['#e5271b', '#fff'], 'Âmbar': ['#ffab19', '#111'], Azul: ['#1677ff', '#fff'], Verde: ['#1fa855', '#fff'], Branco: ['#f2f3f5', '#111'] };
+const VEICULOS = ['carro', 'moto', 'bicicleta', 'patinete', 'a pé'];
+const nome = v => v[0].toUpperCase() + v.slice(1);
+const motor = () => s.v === 'carro' || s.v === 'moto';
+
+const guardado = ler('meedrive.ajustes', {});
+const s = {
+  tela: 'inicio', v: guardado.v || 'carro', cor: guardado.cor || 'Laranja', voz: guardado.voz !== false, modo: guardado.modo || 'Mais rápida',
+  apps: Object.assign({ WhatsApp: true, Telegram: true, SMS: true, Strava: true, 'Samsung Health': true }, guardado.apps),
+  pref: Object.assign({
+    carro: { 'Evitar pedágio': false, 'Evitar balsa': false }, moto: { 'Evitar rodovia': false, 'Evitar terra': true },
+    bicicleta: { 'Preferir ciclovia': true, 'Evitar subida': false }, patinete: { 'Preferir ciclovia': true, 'Evitar subida': true },
+    'a pé': { Atalhos: true, 'Evitar escada': false }
+  }, guardado.pref),
+  mov: false, pass: false, gps: null, musica: null, acesso: true, atividades: [], chamada: null,
+  notif: null, resp: false, rascunho: '', ouvindo: false, versao: N && N.versao ? N.versao() : '', novaVersao: ''
+};
+const salvarAjustes = () => gravar('meedrive.ajustes', { v: s.v, cor: s.cor, voz: s.voz, modo: s.modo, apps: s.apps, pref: s.pref });
+const falar = t => { if (s.voz && N) N.falar(t); };
+const travado = () => s.mov && !s.pass;
+
+const b = (acao, ic, rot, cls) => `<button class="${cls || 'grande'}" data-a="${acao}">${ic ? i(ic) : ''}${rot ? `<span>${rot}</span>` : ''}</button>`;
+const topo = (t, volta) => `<div class="topo"><button class="redondo" data-a="${volta || 'ir:inicio'}" aria-label="Voltar">${i('volta')}</button><h1>${esc(t)}</h1><span style="width:56px"></span></div>`;
+const capa = (m, cls) => `<div class="capa ${cls || ''}" ${m && m.capa ? `style="background-image:url(${m.capa})"` : ''}>${m && m.capa ? '' : i('nota')}</div>`;
+const ctrl = () => `<div class="ctrl">${b('midia:ant', 'ant', '', ' ')}${b('midia:toca', s.musica && s.musica.tocando ? 'pausa' : 'play', '', 'play')}${b('midia:prox', 'prox', '', ' ')}</div>`;
+function atividade() {
+  if (s.v !== 'bicicleta' && s.v !== 'a pé') return '';
+  const a = s.atividades.find(x => s.apps[x.app]);
+  return a ? `<div class="card ativ"><div><small>${esc(a.app)} · ${esc(a.titulo)}</small><b style="font-size:22px">${esc(a.texto)}</b></div></div>` : '';
+}
+
+const T = {
+  inicio: () => `<div class="tela">
+    <div class="topo"><span class="marca"><img src="mee.png" alt="mee">Drive</span><span class="veic">${i(s.v)}${nome(s.v)}</span><button class="redondo" data-a="ir:config" aria-label="Configurações">${i('gear')}</button></div>
+    <div class="velo"><b data-vel>0</b><div class="linhav"><span data-sinal>km/h</span><i class="limite" data-limite hidden></i></div></div>
+    ${Nav.resumo()}${atividade()}
+    ${s.novaVersao && !travado() ? `<button class="card op" data-a="atualizar">Atualizar<span style="color:var(--lar)">${esc(s.novaVersao)}</span></button>` : ''}
+    ${s.acesso ? `<div class="card musica"><button class="faixa" data-a="ir:musica">${capa(s.musica)}<div><b>${esc(s.musica ? s.musica.titulo : 'Nada tocando')}</b><span>${esc(s.musica ? [s.musica.artista, s.musica.fonte].filter(Boolean).join(' · ') : '')}</span></div></button>${ctrl()}</div>`
+      : `<button class="card op" data-a="permitir">Liberar música e mensagens${i('cadeado')}</button>`}
+    <div class="atalhos">${b('ir:destinos', 'ir', 'Navegar', Nav.guiando() ? 'on' : ' ')}${b('lugar:casa', 'casa', 'Casa', ' ')}${b('lugar:trab', 'trab', 'Trabalho', ' ')}${b('voz', 'mic', 'Voz', ' ')}</div></div>`,
+  musica: () => `<div class="tela">${topo('Música')}${capa(s.musica, 'capona')}
+    <div class="centro"><h2>${esc(s.musica ? s.musica.titulo : 'Nada tocando')}</h2><p>${esc(s.musica ? s.musica.artista : '')}</p><p class="fonte">${esc(s.musica ? s.musica.fonte : '')}</p></div>
+    <div class="empurra"></div>${ctrl()}<div class="empurra"></div></div>`,
+  destinos: () => Nav.telaDestinos(),
+  rotas: () => Nav.telaRotas(),
+  config: () => travado() ? `<div class="tela">${topo('Ajustes')}<div class="trava">${i('cadeado')}Pare para ajustar</div>${b('pass', '', 'Sou passageiro')}</div>` : `<div class="tela" id="t-config">${topo('Ajustes')}
+    <div class="veiculos">${VEICULOS.map(v => b('v:' + v, v, nome(v), 'grande ' + (s.v === v ? 'on' : ''))).join('')}</div>
+    <div class="sec">${nome(s.v)}</div>${Object.keys(s.pref[s.v]).map(k => `<button class="card op ${s.pref[s.v][k] ? 'on' : ''}" data-a="pref:${k}">${k}<i class="chave"></i></button>`).join('')}
+    <div class="sec">Avisos</div><button class="card op ${s.voz ? 'on' : ''}" data-a="falas">Voz<i class="chave"></i></button>
+    <div class="sec">Cor</div><div class="cores">${Object.keys(CORES).map(n => `<button class="${s.cor === n ? 'on' : ''}" style="background:${CORES[n][0]}" data-a="cor:${n}" aria-label="${n}"></button>`).join('')}</div>
+    <div class="sec">Ler notificações</div><button class="card op" data-a="permitir">Acesso<span style="color:${s.acesso ? '#4cd27a' : '#ff6b5e'}">${s.acesso ? 'Liberado' : 'Liberar'}</span></button>
+    ${Object.keys(s.apps).map(k => `<button class="card op ${s.apps[k] ? 'on' : ''}" data-a="app:${k}">${k}<i class="chave"></i></button>`).join('')}
+    <div class="sec">Versão ${esc(s.versao)}</div><button class="card op" data-a="${s.novaVersao ? 'atualizar' : 'procurar'}">${s.novaVersao ? 'Atualizar para ' + esc(s.novaVersao) : 'Procurar atualização'}</button>
+    <div class="sobre-mee"><img src="mee.png" alt="mee"></div></div>`
+};
+
+function sobreposta() {
+  if (s.chamada !== null) return `<div class="tela" id="t-chamada" style="position:absolute;left:0;top:0;right:0;bottom:0;z-index:20"><div class="foto">${esc((s.chamada || '?').charAt(0))}</div><h2>${esc(s.chamada || 'Chamada')}</h2><div class="empurra"></div>
+    <div class="dupla"><button class="nao" data-a="chamada:0">${i('x')}Recusar</button><button class="sim" data-a="chamada:1">${i('fone')}Atender</button></div></div>`;
+  if (s.ouvindo) return `<div id="voz"><i>${i('mic')}</i>Ouvindo…</div>`;
+  const m = s.notif;
+  if (!m) return '';
+  return `<div class="card" id="notif"><header><div class="app">${i('msg')}</div><div><b>${esc(m.de)}</b><span>${esc(m.app)}</span></div><button class="redondo" data-a="fechar" aria-label="Fechar">${i('x')}</button></header>
+    ${s.rascunho ? `<div class="msg">“${esc(s.rascunho)}”</div><div class="dupla">${b('responder', 'mic', 'Refazer')}${b('enviar', 'ir', 'Enviar', 'grande on')}</div>`
+      : `<div class="dupla">${b('ouvir', 'play', 'Ouvir')}${m.responde ? b('resp', 'mic', 'Responder', 'grande on') : ''}</div>`}
+    ${s.resp && !s.rascunho ? `<div class="rapidas">${b('responder', '', 'Falar', ' ')}${['Estou a caminho', 'Chego em 10 min', 'Te ligo depois'].map(t => `<button data-a="rapida:${t}">${t}</button>`).join('')}
+      ${travado() ? '<button data-a="pass">Sou passageiro</button>' : '<input class="card" id="teclado" placeholder="Escrever" enterkeyhint="send" style="height:64px;color:#fff;padding:0 16px;font:inherit">'}</div>` : ''}</div>`;
+}
+
+/* só reescreve o que mudou, para o botão não sumir debaixo do dedo */
+const feito = {};
+function trocar(chave, el, html) {
+  const foco = document.activeElement;
+  if (feito[chave] === html || (foco && foco.tagName === 'INPUT' && el.contains(foco))) return;
+  const rolagem = el.querySelector('#t-config, .lista'), y = rolagem ? rolagem.scrollTop : 0;
+  el.innerHTML = feito[chave] = html;
+  const nova = el.querySelector('#t-config, .lista');
+  if (y && nova) nova.scrollTop = y;
+}
+function desenha() {
+  const f = $('#fone');
+  f.dataset.v = s.v;
+  f.style.setProperty('--lar', CORES[s.cor][0]);
+  f.style.setProperty('--sobre', CORES[s.cor][1]);
+  $('#nav').hidden = s.tela !== 'nav';
+  $('#conteudo').hidden = s.tela === 'nav';
+  trocar('conteudo', $('#conteudo'), s.tela === 'nav' ? '' : T[s.tela]());
+  if (s.tela === 'nav') Nav.painel();
+  trocar('sobre', $('#sobre-tela'), sobreposta());
+  const vel = $('[data-vel]');
+  if (vel) {
+    vel.textContent = Math.round(s.gps ? s.gps.vel : 0);
+    $('[data-sinal]').textContent = s.gps && s.gps.idade < 15 ? 'km/h' : 'Sem GPS';
+    const l = $('[data-limite]');
+    l.hidden = !(motor() && Nav.limite());
+    l.textContent = Nav.limite() || '';
+  }
+}
+
+function soltar() { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); }
+function ir(t) { soltar(); s.tela = t; if (t === 'nav') Nav.abrir(); desenha(); }
+window.voltar = () => {
+  if (s.notif) { fechar(); return desenha(); }
+  if (s.tela === 'inicio') return N && N.sair();
+  ir(s.tela === 'rotas' ? 'destinos' : 'inicio');
+};
+function fechar() { s.notif = null; s.resp = false; s.rascunho = ''; }
+function ditar(pedido) {
+  if (N && N.ditar(pedido)) s.ouvindo = true;
+  else falar('Ditado indisponível');
+  desenha();
+}
+window.ditado = (pedido, texto) => {
+  s.ouvindo = false;
+  if (texto && pedido === 2) s.rascunho = texto;          // resposta: mostra antes de enviar
+  else if (texto) Nav.entender(texto);
+  desenha();
+};
+/** chamado pelo nativo quando há Release mais nova */
+window.novaVersao = (v, manual) => { s.novaVersao = v; if (!v && manual) falar('Já está na última versão'); desenha(); };
+function enviar(texto) {
+  const ok = N && s.notif && N.responder(s.notif.id, texto);
+  falar(ok ? 'Enviado' : 'Não foi possível enviar');
+  fechar();
+}
+
+function agir(a) {
+  const p = a.indexOf(':'), c = p < 0 ? a : a.slice(0, p), x = p < 0 ? '' : a.slice(p + 1);
+  if (c === 'ir') return ir(x);
+  if (c === 'v') { s.v = x; Nav.mudouVeiculo(); }
+  else if (c === 'cor') { s.cor = x; Nav.cor(); }
+  else if (c === 'pref') s.pref[s.v][x] = !s.pref[s.v][x];
+  else if (c === 'app') s.apps[x] = !s.apps[x];
+  else if (c === 'falas') s.voz = !s.voz;
+  else if (c === 'pass') s.pass = true;
+  else if (c === 'midia') { if (N) N.midia(x); setTimeout(tique, 300); }
+  else if (c === 'permitir') { if (N) N.permitirNotificacoes(); }
+  else if (c === 'voz') return ditar(1);
+  else if (c === 'ouvir') falar(s.notif.de + ': ' + s.notif.texto);
+  else if (c === 'resp') s.resp = !s.resp;
+  else if (c === 'responder') { s.rascunho = ''; return ditar(2); }
+  else if (c === 'enviar') enviar(s.rascunho);
+  else if (c === 'rapida') enviar(x);
+  else if (c === 'fechar') fechar();
+  else if (c === 'chamada') { N.chamada(x === '1'); s.chamada = null; }
+  else if (c === 'procurar') { if (N) N.procurarAtualizacao(true); }
+  else if (c === 'atualizar') { if (N) N.atualizar(); }
+  else Nav.agir(c, x);
+  salvarAjustes();
+  desenha();
+}
+document.addEventListener('click', e => {
+  const el = e.target.closest('[data-a]');
+  if (el) { soltar(); agir(el.dataset.a); }
+});
+document.addEventListener('input', e => { if (e.target.id === 'q') Nav.digitou(e.target.value); });
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Enter') return;
+  if (e.target.id === 'q') { const primeiro = $('#sug [data-a]'); if (primeiro) { soltar(); agir(primeiro.dataset.a); } }
+  else if (e.target.id === 'teclado' && e.target.value) { const t = e.target.value; soltar(); enviar(t); desenha(); }
+});
+
+let vistas = Date.now(), parado = 0;
+function tique() {
+  if (!N) return desenha();
+  let e;
+  try { e = JSON.parse(N.estado()); } catch (erro) { return; }
+  s.acesso = !!e.acesso;
+  s.gps = e.gps || null;
+  s.musica = e.musica || null;
+  s.atividades = e.atividades || [];
+  // em movimento: entra acima de 6 km/h, sai depois de 5 s quase parado (a pé não trava)
+  if (s.gps && s.gps.idade < 10 && s.gps.vel > 6 && s.v !== 'a pé') { if (!s.mov) soltar(); s.mov = true; parado = 0; }
+  else if (s.mov && ++parado > 5) { s.mov = false; s.pass = false; }
+  const toca = N.tocandoChamada();
+  if (toca && s.chamada === null) falar('Chamada de ' + (e.chamada || 'número desconhecido'));
+  s.chamada = toca ? e.chamada || '' : null;
+  const novas = (e.mensagens || []).filter(m => m.quando > vistas && s.apps[m.app]);
+  if (novas.length) {
+    const m = novas[novas.length - 1];
+    vistas = Math.max.apply(null, novas.map(x => x.quando));
+    if (!s.rascunho) { s.notif = m; s.resp = false; }
+    if (document.hidden) falar('Mensagem de ' + m.de + ': ' + m.texto);
+  }
+  Nav.posicao(s.gps);
+  desenha();
+}
+window.addEventListener('load', () => { desenha(); setInterval(tique, 1000); if (N) N.procurarAtualizacao(false); });

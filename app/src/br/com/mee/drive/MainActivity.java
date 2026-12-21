@@ -1,0 +1,265 @@
+package br.com.mee.drive;
+
+import android.Manifest;
+import android.app.Activity;
+import android.content.BroadcastReceiver;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
+import android.location.Location;
+import android.media.AudioAttributes;
+import android.media.MediaMetadata;
+import android.media.session.MediaController;
+import android.media.session.MediaSessionManager;
+import android.media.session.PlaybackState;
+import android.os.Build;
+import android.os.Bundle;
+import android.provider.Settings;
+import android.speech.RecognizerIntent;
+import android.speech.tts.TextToSpeech;
+import android.telecom.TelecomManager;
+import android.util.Base64;
+import android.util.Log;
+import android.view.WindowManager;
+import android.webkit.ConsoleMessage;
+import android.webkit.JavascriptInterface;
+import android.webkit.WebChromeClient;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+
+public class MainActivity extends Activity {
+    private WebView web;
+    private TextToSpeech voz;
+    private String capaDe = "", capa = "";
+
+    private final BroadcastReceiver fim = new BroadcastReceiver() {
+        @Override public void onReceive(Context c, Intent i) { finishAndRemoveTask(); }
+    };
+
+    @Override
+    protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        getWindow().setStatusBarColor(0xff0d0e10);
+        getWindow().setNavigationBarColor(0xff0d0e10);
+        web = new WebView(this);
+        web.setBackgroundColor(0xff0d0e10);
+        WebSettings s = web.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setAllowFileAccess(true);
+        s.setTextZoom(100);
+        s.setUserAgentString(s.getUserAgentString() + " meeDrive");   // os servidores de mapa pedem que o app se identifique
+        web.addJavascriptInterface(new Mee(), "Mee");
+        web.setWebChromeClient(new WebChromeClient() {
+            @Override public boolean onConsoleMessage(ConsoleMessage m) {
+                Log.i("MEEDRIVE", m.message() + " (" + m.lineNumber() + ")");
+                return true;
+            }
+        });
+        setContentView(web);
+        web.loadUrl("file:///android_asset/index.html");
+        voz = new TextToSpeech(this, new TextToSpeech.OnInitListener() {
+            @Override public void onInit(int estado) {
+                if (estado != TextToSpeech.SUCCESS) return;
+                voz.setLanguage(new Locale("pt", "BR"));
+                voz.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build());
+            }
+        });
+        IntentFilter f = new IntentFilter("br.com.mee.drive.FIM");
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(fim, f, Context.RECEIVER_NOT_EXPORTED);
+        else registerReceiver(fim, f);
+        List<String> pedir = new ArrayList<>();
+        pedir.add(Manifest.permission.ACCESS_FINE_LOCATION);
+        pedir.add(Manifest.permission.ACCESS_COARSE_LOCATION);
+        pedir.add(Manifest.permission.READ_PHONE_STATE);
+        pedir.add(Manifest.permission.ANSWER_PHONE_CALLS);
+        if (Build.VERSION.SDK_INT >= 33) pedir.add(Manifest.permission.POST_NOTIFICATIONS);
+        requestPermissions(pedir.toArray(new String[0]), 1);
+        ligar();
+    }
+
+    private void ligar() {
+        if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED)
+            startForegroundService(new Intent(this, Conducao.class));
+    }
+
+    @Override public void onRequestPermissionsResult(int c, String[] p, int[] r) { ligar(); }
+
+    @Override public void onBackPressed() { web.evaluateJavascript("window.voltar && voltar()", null); }
+
+    @Override
+    protected void onDestroy() {
+        unregisterReceiver(fim);
+        if (voz != null) voz.shutdown();
+        stopService(new Intent(this, Conducao.class));
+        web.destroy();
+        super.onDestroy();
+    }
+
+    @Override
+    protected void onActivityResult(int pedido, int resultado, Intent dados) {
+        ArrayList<String> ditado = resultado == RESULT_OK && dados != null ? dados.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS) : null;
+        if (ditado == null || ditado.isEmpty()) return;
+        web.evaluateJavascript("window.ditado(" + pedido + "," + JSONObject.quote(ditado.get(0)) + ")", null);
+    }
+
+    private MediaController tocando() {
+        try {
+            MediaSessionManager m = (MediaSessionManager) getSystemService(MEDIA_SESSION_SERVICE);
+            List<MediaController> l = m.getActiveSessions(new ComponentName(this, Ouvinte.class));
+            for (MediaController c : l)
+                if (c.getPlaybackState() != null && c.getPlaybackState().getState() == PlaybackState.STATE_PLAYING) return c;
+            return l.isEmpty() ? null : l.get(0);
+        } catch (SecurityException e) {
+            return null;
+        }
+    }
+
+    private String capaDe(MediaMetadata m, String chave) {
+        if (chave.equals(capaDe) && !capa.isEmpty()) return capa;
+        capaDe = chave;
+        capa = "";
+        Bitmap b = m.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART);
+        if (b == null) b = m.getBitmap(MediaMetadata.METADATA_KEY_ART);
+        if (b == null) return capa;
+        ByteArrayOutputStream o = new ByteArrayOutputStream();
+        Bitmap.createScaledBitmap(b, 300, 300, true).compress(Bitmap.CompressFormat.JPEG, 80, o);
+        capa = "data:image/jpeg;base64," + Base64.encodeToString(o.toByteArray(), Base64.NO_WRAP);
+        return capa;
+    }
+
+    class Mee {
+        /** tudo o que a tela precisa, uma vez por segundo */
+        @JavascriptInterface
+        public String estado() {
+            try {
+                JSONObject j = Ouvinte.estado();
+                String lista = Settings.Secure.getString(getContentResolver(), "enabled_notification_listeners");
+                j.put("acesso", lista != null && lista.contains(getPackageName() + "/"));
+                Location l = Conducao.posicao;
+                if (l != null) {
+                    JSONObject g = new JSONObject().put("lat", l.getLatitude()).put("lon", l.getLongitude())
+                            .put("vel", l.hasSpeed() ? l.getSpeed() * 3.6 : 0).put("acc", l.getAccuracy()).put("idade", Conducao.idade(l));
+                    if (l.hasBearing()) g.put("rumo", l.getBearing());
+                    j.put("gps", g);
+                }
+                MediaController c = tocando();
+                MediaMetadata m = c == null ? null : c.getMetadata();
+                if (m != null) {
+                    String titulo = m.getString(MediaMetadata.METADATA_KEY_TITLE), artista = m.getString(MediaMetadata.METADATA_KEY_ARTIST);
+                    PlaybackState p = c.getPlaybackState();
+                    String fonte = c.getPackageName();
+                    try {
+                        fonte = getPackageManager().getApplicationLabel(getPackageManager().getApplicationInfo(fonte, 0)).toString();
+                    } catch (PackageManager.NameNotFoundException e) { /* fica o pacote */ }
+                    j.put("musica", new JSONObject().put("titulo", titulo == null ? "" : titulo).put("artista", artista == null ? "" : artista)
+                            .put("fonte", fonte).put("tocando", p != null && p.getState() == PlaybackState.STATE_PLAYING)
+                            .put("capa", capaDe(m, titulo + "|" + artista)));
+                }
+                return j.toString();
+            } catch (Exception e) {
+                Log.w("MEEDRIVE", e);
+                return "{}";
+            }
+        }
+
+        @JavascriptInterface
+        public void midia(String acao) {
+            MediaController c = tocando();
+            if (c == null) return;
+            MediaController.TransportControls t = c.getTransportControls();
+            if (acao.equals("ant")) t.skipToPrevious();
+            else if (acao.equals("prox")) t.skipToNext();
+            else if (c.getPlaybackState() != null && c.getPlaybackState().getState() == PlaybackState.STATE_PLAYING) t.pause();
+            else t.play();
+        }
+
+        @JavascriptInterface
+        public void falar(String texto) { if (voz != null) voz.speak(texto, TextToSpeech.QUEUE_ADD, null, "mee"); }
+
+        @JavascriptInterface
+        public boolean ditar(final int pedido) {
+            try {
+                startActivityForResult(new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                        .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                        .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "pt-BR"), pedido);
+                return true;
+            } catch (Exception e) {
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public boolean responder(String chave, String texto) { return Ouvinte.responder(chave, texto); }
+
+        @SuppressWarnings("deprecation")
+        @JavascriptInterface
+        public void chamada(boolean atender) {
+            try {
+                TelecomManager t = (TelecomManager) getSystemService(TELECOM_SERVICE);
+                if (atender) t.acceptRingingCall();
+                else if (Build.VERSION.SDK_INT >= 28) t.endCall();
+            } catch (SecurityException e) { Log.w("MEEDRIVE", e); }
+        }
+
+        /** toca? (telefone tocando agora) */
+        @JavascriptInterface
+        public boolean tocandoChamada() {
+            try {
+                return ((android.telephony.TelephonyManager) getSystemService(TELEPHONY_SERVICE)).getCallState()
+                        == android.telephony.TelephonyManager.CALL_STATE_RINGING;
+            } catch (SecurityException e) {
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public String versao() {
+            try {
+                return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+            } catch (PackageManager.NameNotFoundException e) {
+                return "0";
+            }
+        }
+
+        @JavascriptInterface
+        public void procurarAtualizacao(final boolean manual) {
+            final String atual = versao();
+            new Thread() {
+                public void run() {
+                    String v = "";
+                    try {
+                        v = Atualizador.procurar(atual);
+                    } catch (Exception e) { Log.w("MEEDRIVE", "procurar atualização: " + e); }
+                    final String nova = v;
+                    runOnUiThread(new Runnable() {
+                        public void run() { web.evaluateJavascript("window.novaVersao(" + JSONObject.quote(nova) + "," + manual + ")", null); }
+                    });
+                }
+            }.start();
+        }
+
+        @JavascriptInterface
+        public void atualizar() { Atualizador.instalar(MainActivity.this); }
+
+        @JavascriptInterface
+        public void sair() { moveTaskToBack(true); }
+
+        @JavascriptInterface
+        public void permitirNotificacoes() {
+            startActivity(new Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"));
+        }
+    }
+}
