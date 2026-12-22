@@ -324,10 +324,14 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void sair() { moveTaskToBack(true); }
 
-        /** abre o assistente de voz configurado no telefone */
+        /** abre o assistente padrão do telefone (Gemini, Bixby…), o mesmo do atalho do sistema */
         @JavascriptInterface
         public boolean assistente() {
-            for (String acao : new String[] { Intent.ACTION_VOICE_COMMAND, Intent.ACTION_ASSIST }) {
+            try {
+                if (showAssist(null)) return true;
+            } catch (Exception e) { Log.w("MEEDRIVE", "assistente: " + e); }
+            // sem assistente pelo sistema: tenta os pedidos antigos
+            for (String acao : new String[] { Intent.ACTION_ASSIST, Intent.ACTION_VOICE_COMMAND }) {
                 try {
                     startActivity(new Intent(acao).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
                     return true;
