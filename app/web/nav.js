@@ -2,7 +2,7 @@
    Aqui a busca usa o Photon, que permite sugerir enquanto se digita. Servidores públicos e gratuitos, com limite de uso. */
 'use strict';
 const Nav = (() => {
-  const BUSCA = 'https://photon.komoot.io/api/', ROTAS = 'https://valhalla1.openstreetmap.de/', OVER = 'https://overpass-api.de/api/interpreter';
+  const ROTAS = 'https://valhalla1.openstreetmap.de/', OVER = 'https://overpass-api.de/api/interpreter';
   let mapa, seta, eu = null, destino = null, opcoes = [], sel = 0, rota = null, parada = null, marcos = [];
   let porEndereco = false, ajuste = null, pedidoCat = 0, q = '', sugeridos = [], categoria = null, achados = [], editando = null, salvando = null, opc = false;
   let aviso = '', limite = 0, consultado = 0, onde = null, radares = [], pistas = [], seguindo = true, pedidoRota = 0, pedidoBusca = 0, espera = 0;
@@ -398,25 +398,135 @@ const Nav = (() => {
   }
 
   // ---------- busca com sugestões ----------
+  /* Autocomplete: Photon (nunca o Nominatim público, que proíbe uso a cada tecla). Vai só o texto e a posição
+     arredondada, como viés. Procura em anéis: perto, região e, se faltar, Brasil inteiro. */
+  const guardadas = {};
+  let cancelar = null, tempos = [];
+  const viesAtual = () => { if (mapa && !seguindo) { const c = mapa.getCenter(); return { lat: c.lat, lon: c.lng }; } return eu; };
+  async function photon(texto, c, raio, sinal) {
+    let url = `${CONFIG.photon}?limit=10&countrycode=BR&q=${encodeURIComponent(texto)}`;
+    if (c) url += `&lat=${c.lat.toFixed(2)}&lon=${c.lon.toFixed(2)}&location_bias_scale=0.1&zoom=14`;
+    if (c && raio) url += '&bbox=' + [c.lon - raio, c.lat - raio, c.lon + raio, c.lat + raio].map(x => x.toFixed(2)).join(',');
+    const g = guardadas[url];
+    if (g && Date.now() - g.quando < 300000) return g.r;
+    const t = Date.now();
+    const resp = await fetch(url, sinal ? { signal: sinal } : {});
+    if (!resp.ok) throw new Error('busca ' + resp.status);
+    const r = (await resp.json()).features.map(f => {
+      const p = f.properties;
+      return { rua: p.street || (p.type === 'street' ? p.name : ''), lugar: p.type === 'street' ? '' : p.name || '', num: p.housenumber || '',
+        bairro: p.district || p.locality || '', cidade: p.city || p.county || p.state || '', lat: f.geometry.coordinates[1], lon: f.geometry.coordinates[0] };
+    });
+    tempos = tempos.concat(Date.now() - t).slice(-20);
+    guardadas[url] = { quando: Date.now(), r };
+    return r;
+  }
+  async function emAneis(texto, c, sinal, serve) {
+    let achou = [];
+    for (const raio of c ? [.15, .6, 0] : [0]) {
+      achou = achou.concat((await photon(texto, c, raio, sinal)).filter(serve));
+      if (achou.length >= (raio === .15 ? 3 : 1)) break;
+    }
+    return achou;
+  }
+  const ABREV = { av: 'Avenida', r: 'Rua', estr: 'Estrada', est: 'Estrada', rod: 'Rodovia', 'pç': 'Praça', pc: 'Praça', trav: 'Travessa', tv: 'Travessa', al: 'Alameda' };
+  const porExtenso = t => t.replace(/^\s*(av|r|estr|est|rod|pç|pc|trav|tv|al)(?:\.\s*|\s+)/i, (m, a) => ABREV[a.toLowerCase()] + ' ');
+  /* cada palavra digitada é o começo de uma palavra do resultado, sem ligar para acento */
+  const combina = (digitado, alvo) => { const b = simples(alvo).split(/[\s,.·-]+/); return miolo(digitado).every(w => b.some(x => x.indexOf(w) === 0)); };
+  function locais(texto) {
+    const e = separar(texto), alvo = e.rua || e.num;
+    if (!alvo) return [];
+    const serve = x => combina(alvo, x.nome + ' ' + (x.det || '')) && (!e.num || !e.rua || (' ' + x.nome + ' ' + (x.det || '')).indexOf(e.num) >= 0);
+    return lugares.filter(l => l.lat && serve(l)).map(l => ({ nome: (l.id === 'casa' ? '⌂ ' : l.id === 'trab' ? '▣ ' : '★ ') + l.nome, det: l.det || '', lat: l.lat, lon: l.lon, fav: l.id, grupo: 0 }))
+      .concat(recentes.filter(serve).map(r => ({ nome: '⟲ ' + r.nome, destino: r.nome, det: '', lat: r.lat, lon: r.lon, grupo: 0 })));
+  }
+  const longe = d => eu ? metros([eu.lon, eu.lat], [d.lon, d.lat]) : 0;
+  const ordenar = l => l.sort((a, b) => a.grupo - b.grupo || longe(a) - longe(b));
+  function arrumar(itens) {
+    const vistos = [];
+    return ordenar(itens).filter(d => {
+      const rep = vistos.some(v => v.nome === d.nome && v.det === d.det) || vistos.some(v => v.nome === d.nome && metros([v.lon, v.lat], [d.lon, d.lat]) < 1500);
+      if (!rep) vistos.push(d);
+      return !rep;
+    }).slice(0, 8);
+  }
+  function item(x, num) {
+    const exato = !!num && x.num === num;
+    const base = x.lugar || x.rua || x.cidade;
+    const nome = num ? (x.lugar && exato ? x.lugar : (x.rua || base) + ', ' + num) : base + (x.num && !x.lugar ? ', ' + x.num : '');
+    const det = [exato && x.lugar ? x.rua + ', ' + x.num : x.lugar ? x.rua : '', x.bairro, x.cidade].filter(Boolean).join(' · ');
+    const d = { nome, det, lat: x.lat, lon: x.lon, rua: x.rua, exato, aprox: !!num && !exato };
+    d.grupo = longe(d) > 50000 ? 3 : exato ? 1 : 2;
+    return d;
+  }
+  /** só o número: endereços próximos que começam com ele (OpenStreetMap) */
+  async function porNumero(num, c) {
+    const chave = 'n' + num + c.lat.toFixed(3) + c.lon.toFixed(3), g = guardadas[chave];
+    if (g && Date.now() - g.quando < 300000) return g.r;
+    let e = [];
+    for (const raio of [1500, 6000, 20000]) {
+      e = await overpass(`[out:json][timeout:8];nwr["addr:housenumber"~"^${num}"]["addr:street"](around:${raio},${c.lat.toFixed(3)},${c.lon.toFixed(3)});out center 40;`);
+      if (e.length) break;
+    }
+    const r = e.map(x => ({ rua: x.tags['addr:street'], lugar: x.tags.name || '', num: x.tags['addr:housenumber'], bairro: x.tags['addr:suburb'] || '', cidade: x.tags['addr:city'] || '',
+      lat: x.lat || (x.center && x.center.lat), lon: x.lon || (x.center && x.center.lon) })).filter(x => x.lat);
+    guardadas[chave] = { quando: Date.now(), r };
+    return r;
+  }
   async function buscar(texto) {
     const pedido = ++pedidoBusca;
-    const perto = eu ? `&lat=${eu.lat.toFixed(4)}&lon=${eu.lon.toFixed(4)}` : '';
-    const num = separar(texto).num;
-    try {
-      const r = await (await fetch(`${BUSCA}?limit=6&q=${encodeURIComponent(texto)}${perto}`)).json();
+    if (cancelar) cancelar.abort();
+    cancelar = window.AbortController ? new AbortController() : null;
+    const sinal = cancelar && cancelar.signal, c = viesAtual();
+    const e = separar(texto), num = e.num, meus = locais(texto);
+    const fim = lista => {
       if (pedido !== pedidoBusca) return false;
-      sugeridos = r.features.map(f => {
-        const p = f.properties, lon = f.geometry.coordinates[0], lat = f.geometry.coordinates[1];
-        const titulo = p.name || [p.street, p.housenumber].filter(Boolean).join(', ') || p.city || 'Local';
-        const det = [p.name && p.street ? [p.street, p.housenumber].filter(Boolean).join(', ') : '', p.district, p.city].filter(Boolean).join(' · ');
-        return { nome: titulo, det, lat, lon, num: p.housenumber || '' };
-      });
-      // com número digitado, resultado sem o mesmo número não entra: senão o número some ao escolher
-      if (num) sugeridos = sugeridos.filter(x => x.num === num && mesmaRua(separar(texto).rua, x.nome + ' ' + x.det));
-      aviso = sugeridos.length || num ? '' : 'Nada encontrado';
-    } catch (e) { if (pedido !== pedidoBusca) return false; sugeridos = []; aviso = 'Sem internet'; }
-    mostrar();
-    return true;
+      sugeridos = arrumar(meus.concat(lista)); aviso = sugeridos.length ? '' : num && !e.rua ? `Sem número ${num} mapeado por perto. Digite o nome da rua` : 'Nada encontrado';
+      mostrar(); return true;
+    };
+    try {
+      let rua = porExtenso(e.rua), cidade = e.cidade, bairro = e.bairro;
+      if (e.cep) {
+        const r = await http('https://viacep.com.br/ws/' + e.cep.replace('-', '') + '/json/');
+        const v = r.status === 200 ? JSON.parse(r.texto) : {};
+        if (v.logradouro) { rua = v.logradouro; cidade = v.localidade; bairro = v.bairro; }
+      }
+      if (!rua && num) {
+        if (!c) return fim([]);
+        return fim((await porNumero(num, c)).map(x => {
+          const d = { nome: x.rua + ', ' + x.num, det: [x.lugar, x.bairro, x.cidade].filter(Boolean).join(' · '), lat: x.lat, lon: x.lon, rua: x.rua, exato: x.num === num, aprox: false };
+          d.grupo = d.exato ? 1 : 2;
+          return d;
+        }));
+      }
+      if (rua.length < 2) return fim([]);
+      const consulta = [rua, bairro, cidade].filter(Boolean).join(' ');
+      const serve = x => combina(rua, num ? x.rua : (x.lugar || '') + ' ' + x.rua);
+      let brutos = await emAneis(consulta, c, sinal, serve);
+      if (!brutos.length && consulta !== rua) brutos = await emAneis(rua, c, sinal, serve);
+      const itens = brutos.map(x => item(x, num));
+      if (!fim(itens)) return false;
+      // com o número e a rua: procura a posição dele nas duas ruas mais próximas
+      if (num) {
+        await new Promise(ok => setTimeout(ok, 500));
+        for (const d of sugeridos.filter(x => x.aprox && x.rua && x.grupo < 3).slice(0, 2)) {
+          if (pedido !== pedidoBusca) return false;
+          const chave = 'e' + d.rua + num + d.lat.toFixed(3);
+          let p = guardadas[chave] ? guardadas[chave].r : undefined;
+          if (p === undefined) { p = await estimar(d.rua, num, d.lat, d.lon); guardadas[chave] = { quando: Date.now(), r: p }; }
+          if (p) Object.assign(d, { lat: p.lat, lon: p.lon, aprox: !p.exato, exato: p.exato, grupo: p.exato ? 1 : 2 });
+        }
+        if (pedido !== pedidoBusca) return false;
+        ordenar(sugeridos); mostrar();
+      }
+      return true;
+    } catch (erro) {
+      if (pedido !== pedidoBusca) return false;
+      if (erro.name === 'AbortError') return false;
+      console.error(erro.message);
+      if (!sugeridos.length) { sugeridos = meus; aviso = 'A busca não respondeu'; mostrar(); }
+      return true;
+    }
   }
   const mostrar = () => { const caixa = $('#sug'); if (caixa) caixa.innerHTML = lista(); };
 
@@ -424,14 +534,19 @@ const Nav = (() => {
   function separar(texto) {
     const cep = (texto.match(/\b\d{5}-?\d{3}\b/) || [''])[0];
     let t = texto.replace(cep, ' ').replace(/\bcep\b:?/i, ' ').replace(/\s+/g, ' ').replace(/^[\s,\-–]+|[\s,\-–]+$/g, '');
-    const fixo = (t.match(/^(rua|avenida|av\.?|travessa|estrada|rodovia|quadra)\s+\d+(?=\D|$)/i) || [''])[0];   // "Rua 13": o número é o nome
+    let antes = '';
+    const ini = t.match(/^(\d{1,5})(?:\s*,\s*|\s+-\s+|\s+|$)(?!(?:de|do|da|dos|das)\b)(.*)$/i);
+    if (ini) { antes = ini[1]; t = ini[2]; }
+    const fixo = (t.match(/^(rua|r\.?|avenida|av\.?|travessa|estrada|estr\.?|rodovia|rod\.?|br|quadra)[\s-]+\d+(?=\D|$)/i) || [''])[0];   // "Rua 13": o número é o nome
     const cauda = t.slice(fixo.length);
     let m = cauda.match(/^(.*?)\s*(?:,\s*(?:n[º°o]?\.?\s*)?|\s+(?:n[º°]\.?\s*|n[úu]mero\s+)?)(\d{1,5})(?=\s*(?:[,\-–]|$))(.*)$/i)
       || cauda.match(/^(.*?\S)\s+(\d{1,5})\s+(?!(?:de|do|da|dos|das)\b)(\D+)$/i);
     let rua = t, num = '', resto = '';
+    if (antes) m = null;
     if (m && (fixo + m[1]).trim()) { rua = (fixo + m[1]).trim(); num = m[2]; resto = m[3]; }
     else { const p = t.split(/\s*,\s*|\s+[-–]\s+/); rua = p[0]; resto = p.slice(1).join(','); }
     const partes = resto.split(/\s*,\s*|\s+[-–]\s+/).map(x => x.replace(/^[\s\-–]+|[\s\-–]+$/g, '')).filter(x => x && !/^[A-Za-z]{2}$/.test(x));
+    if (antes) num = antes;
     return { rua, num, cep: cep.replace(/^(\d{5})-?/, '$1-'), bairro: partes.length > 1 ? partes[0] : '', cidade: partes.length ? partes[partes.length - 1] : '' };
   }
   /* "Avenida Paulista" não pode aceitar outra rua só porque o número bate ou o bairro se chama Paulista */
@@ -524,13 +639,21 @@ const Nav = (() => {
     return true;
   }
   function digitou(texto) {
-    q = texto; categoria = null; aviso = ''; sugeridos = []; porEndereco = false; pedidoBusca++;
-    document.querySelectorAll('[data-a="opcoes"], .opc').forEach(e => e.hidden = !!q);
+    q = texto; categoria = null; porEndereco = false; pedidoBusca++;
+    document.querySelectorAll('[data-a="opcoes"], .opc, .cats4').forEach(e => e.hidden = !!q);
     clearTimeout(espera);
-    if (q.trim().length >= 3) { aviso = 'Buscando…'; espera = setTimeout(() => buscar(q), 500); }
+    const t = q.trim();
+    if (!t) { sugeridos = []; aviso = ''; return mostrar(); }
+    const meus = locais(t);
+    if (meus.length && !sugeridos.length) sugeridos = meus;          // favoritos e recentes aparecem na hora
+    aviso = sugeridos.length ? '' : 'Buscando…';
+    const e = separar(t);
+    if (t.length >= 2 || e.num) espera = setTimeout(() => buscar(t), e.num && !e.rua ? 600 : 250);
     mostrar();
   }
   function usar(d) {
+    if (d.fav && !salvando) return lugar(d.fav);
+    if (d.destino) d = Object.assign({}, d, { nome: d.destino });
     if (salvando) {
       if (d.aprox) return ajustar(d);
       const l = lugares.find(x => x.id === salvando);
@@ -583,9 +706,9 @@ const Nav = (() => {
   function lista() {
     const msg = aviso ? `<div class="msg">${esc(aviso)}</div>` : '';
     if (categoria) return telaCategoria();
-    const rows = () => sugeridos.map((d, k) => linha('sug:' + k, d.nome, [d.aprox ? '⚠ posição aproximada' : '', d.det, eu ? dist(metros([eu.lon, eu.lat], [d.lon, d.lat])) : ''].filter(Boolean).join(' · '))).join('');
+    const rows = () => sugeridos.map((d, k) => linha('sug:' + k, d.nome, [d.exato ? '✔ número exato' : d.aprox ? '⚠ número aproximado' : '', eu ? 'a ' + dist(longe(d)) : '', d.det].filter(Boolean).join(' · '))).join('');
     if (porEndereco && q.trim()) return msg + rows();
-    if (q.trim() && !travado()) return (pareceEndereco(q) || /^(rua|r\.|av|avenida|travessa|estrada|alameda|pra[cç]a)\b/i.test(q.trim()) ? linha('endereco', 'Buscar endereço', q.trim()) : '') + msg + rows();
+    if (q.trim() && !travado()) return msg + rows() + (pareceEndereco(q) && separar(q).rua ? linha('endereco', 'Busca completa do endereço', q.trim()) : '');
     return msg + lugares.filter(l => !travado() || l.id === 'casa' || l.id === 'trab').map(l => {
       const icone = l.id === 'casa' ? '⌂ ' : l.id === 'trab' ? '▣ ' : '★ ';
       if (editando === l.id && !travado()) return `<div class="par"><button data-a="aqui:${l.id}">Usar este local</button><button data-a="buscarpara:${l.id}">Buscar endereço</button>${l.id === 'casa' || l.id === 'trab' ? '' : `<button data-a="excluir:${l.id}">Excluir</button>`}</div>`;
@@ -595,7 +718,7 @@ const Nav = (() => {
   }
   const telaDestinos = () => `<div class="tela">
     <div class="busca"><button class="redondo" data-a="voltarnav" aria-label="Voltar">${i('volta')}</button>${travado() ? '<button class="card op" data-a="digitar" style="flex:1;min-width:0">Digitar (passageiro)</button>' : `<input id="q" placeholder="Para onde?" autocomplete="off" enterkeyhint="search" value="${esc(q)}">`}<button class="mic" data-a="voz" aria-label="Falar destino">${i('mic')}</button></div>
-    <div class="cats4">${Object.keys(CATS).map(c => b('cat:' + c, CATS[c][0], c, 'grande ' + (categoria === c ? 'on' : ''))).join('')}</div>
+    <div class="cats4" ${q ? 'hidden' : ''}>${Object.keys(CATS).map(c => b('cat:' + c, CATS[c][0], c, 'grande ' + (categoria === c ? 'on' : ''))).join('')}</div>
     <div class="lista" id="sug">${lista()}</div>
     ${travado() || q || categoria || rota ? '' : `<button class="card op" data-a="opcoes">Opções de rota<span>${s.modo}</span></button>`}
     ${opc && !travado() ? `<div class="opc">${['Mais rápida', 'Mais curta', 'Equilibrada'].map(m => `<button class="${s.modo === m ? 'on' : ''}" data-a="modo:${m}">${m}</button>`).join('')}</div>` : ''}
@@ -623,7 +746,7 @@ const Nav = (() => {
     }
     por('#n-topo', rota && rota.prox ? `<div class="card manobra col"><div>${flecha(rota.prox.type)}<div><b>${dist(rota.ate)}</b><span>${esc(rota.prox.rua)}</span></div></div>${motor() && rota.ate < 500 ? faixas(rota.prox.indice, rota.prox.type) : ''}</div>` : '');
     const radar = radarAFrente(), v = velocidade();
-    por('#n-lado', `<div class="card pil velocimetro ${v !== null && limite && v > limite + s.tol ? 'acima' : ''}"><i class="placa">${limite || '—'}</i><div><b>${v === null ? '--' : v}</b>${v === null ? 'sem GPS' : 'km/h'}</div></div>${radar ? `<div class="card pil radar">${i('radar')}<span>Radar<br>${dist(radar.d)}</span></div>` : ''}<button class="card redondinho" data-a="voz" aria-label="Comando de voz">${i('mic')}</button>${seguindo ? '' : `<button class="card redondinho" data-a="centralizar" aria-label="Centralizar">${MIRA}</button>`}`);
+    por('#n-lado', `<div class="card pil velocimetro ${v !== null && limite && v > limite + s.tol ? 'acima' : ''}"><i class="placa">${limite || '—'}</i><div><b>${v === null ? '--' : v}</b>${v === null ? 'sem GPS' : 'km/h'}</div></div>${radar ? `<div class="card pil radar">${i('radar')}<span>Radar<br>${dist(radar.d)}</span></div>` : ''}<button class="card redondinho" data-a="voz" aria-label="Comando de voz">${i('mic')}</button>${s.upd && s.upd.fase === 'baixando' ? `<div class="card pil baixa">⬇ ${s.upd.total ? Math.floor(s.upd.baixado * 100 / s.upd.total) + '%' : '…'}</div>` : ''}${seguindo ? '' : `<button class="card redondinho" data-a="centralizar" aria-label="Centralizar">${MIRA}</button>`}`);
     const resta = rota ? rota.resta || rota.tempo : 0;
     const hora = new Date(Date.now() + resta * 1000).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
     const sair = `<button class="quad x" data-a="ir:inicio" aria-label="Tela inicial">${i('casa')}</button>`;
@@ -722,6 +845,7 @@ const Nav = (() => {
   }
 
   return {
+    latencia: () => tempos.length ? Math.round(tempos.reduce((a, b) => a + b) / tempos.length) : 0,
     abrir, entender, digitou, telaDestinos, telaRotas, resumo, painel,
     guiando: () => !!rota,
     noMapa: () => noMapa,

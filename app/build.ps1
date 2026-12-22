@@ -1,7 +1,7 @@
 # Monta o APK do meeDrive sem Gradle. Saída: build\meedrive.apk
 # Ferramentas: ajuste $env:ANDROID_BT (build-tools) e $env:ANDROID_JAR se estiverem em outro lugar.
 # A chave de assinatura fica FORA do repositório: ..\chave\ (criada na primeira vez). Guarde-a: sem ela não há atualização.
-param([string]$Versao = '0.1.8', [int]$Codigo = 9)
+param([string]$Versao = '0.1.9', [int]$Codigo = 10)
 $ErrorActionPreference = 'Stop'
 $raiz = $PSScriptRoot
 $bt = if ($env:ANDROID_BT) { $env:ANDROID_BT } else { 'C:\Pojetos IA\TV\android-tools\build-tools\android-14' }

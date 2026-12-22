@@ -185,6 +185,7 @@ public class MainActivity extends Activity {
                             .put("fonte", fonte).put("tocando", p != null && p.getState() == PlaybackState.STATE_PLAYING)
                             .put("capa", capaDe(m, titulo + "|" + artista)));
                 }
+                j.put("atualizacao", Atualizador.estado(MainActivity.this));
                 return j.toString();
             } catch (Exception e) {
                 Log.w("MEEDRIVE", e);
@@ -308,7 +309,7 @@ public class MainActivity extends Activity {
                 public void run() {
                     String v = "";
                     try {
-                        v = Atualizador.procurar(atual);
+                        v = Atualizador.procurar(MainActivity.this, atual);
                     } catch (Exception e) { Log.w("MEEDRIVE", "procurar atualização: " + e); v = "erro"; }
                     final String nova = v;
                     runOnUiThread(new Runnable() {
@@ -319,7 +320,10 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
-        public void atualizar() { Atualizador.instalar(MainActivity.this); }
+        public void atualizar() { Atualizador.baixar(MainActivity.this); }
+
+        @JavascriptInterface
+        public void instalar() { Atualizador.instalar(MainActivity.this); }
 
         @JavascriptInterface
         public void sair() { moveTaskToBack(true); }

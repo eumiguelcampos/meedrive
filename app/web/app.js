@@ -40,12 +40,25 @@ function atividade() {
 /* sem integração: a bateria é vista no próprio app Tuya */
 const patinete = () => s.v === 'patinete' ? `<button class="card bat" data-a="tuya">${i('patinete')}<div>Mais opções no app Tuya</div></button>` : '';
 
+/* atualização: verificando, baixando, baixado e erro. Nunca mostra % sem saber o total */
+function atualizacao() {
+  const u = s.upd || {}, mb = n => (n / 1048576).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  if (u.fase === 'baixando') {
+    const pct = u.total ? Math.floor(u.baixado * 100 / u.total) : null;
+    return `<div class="card upd"><div><span>Baixando ${esc(u.versao)}</span><b>${pct === null ? '' : pct + '%'}</b></div><div class="prog ${pct === null ? 'indef' : ''}"><i style="width:${pct === null ? 35 : pct}%"></i></div><small>${mb(u.baixado)}${u.total ? ' de ' + mb(u.total) : ''} MB</small></div>`;
+  }
+  const calmo = !travado() && !Nav.guiando();
+  if (u.fase === 'baixado') return calmo ? `<button class="card op upd-pronta" data-a="instalar">Reiniciar para atualizar<span style="color:var(--lar)">${esc(u.versao)}</span></button>` : '';
+  if (u.fase === 'erro') return calmo ? `<button class="card op" data-a="atualizar">Falha ao atualizar<span style="color:var(--lar)">Tentar de novo</span></button>` : '';
+  return s.novaVersao && calmo ? `<button class="card op" data-a="atualizar">Atualizar<span style="color:var(--lar)">${esc(s.novaVersao)}</span></button>` : '';
+}
+
 const T = {
   inicio: () => `<div class="tela" id="t-home"><div class="h1">
     <div class="topo"><span class="marca"><img src="mee.png" alt="mee">Drive</span><span class="veic">${i(s.v)}${nome(s.v)}</span></div>
     <div class="velo"><b data-vel>0</b><div class="linhav"><span data-sinal>km/h</span><i class="limite" data-limite hidden></i></div></div>
     ${Nav.resumo()}${atividade()}${patinete()}
-    ${s.novaVersao && !travado() ? `<button class="card op" data-a="atualizar">Atualizar<span style="color:var(--lar)">${esc(s.novaVersao)}</span></button>` : ''}
+    ${atualizacao()}
     ${s.acesso ? `<div class="card musica"><button class="faixa" data-a="ir:musica">${capa(s.musica)}<div><b>${esc(s.musica ? s.musica.titulo : 'Nada tocando')}</b><span>${esc(s.musica ? [s.musica.artista, s.musica.fonte].filter(Boolean).join(' · ') : '')}</span></div></button>${ctrl()}</div>`
       : `<button class="card op" data-a="permitir">Liberar música e mensagens${i('cadeado')}</button>`}
     </div><div class="atalhos">${b('ir:nav', 'ir', 'Navegar', Nav.guiando() ? 'on' : ' ')}${b('assistente', 'mic', 'Voz', ' ')}${b('lugar:casa', 'casa', 'Casa', 'so-externa')}${b('voz', 'ir', 'Falar destino', 'so-externa')}${b('telefone', 'fone', 'Telefone', ' ')}${b('ir:config', 'gear', 'Ajustes', ' ')}</div></div>`,
@@ -63,7 +76,7 @@ const T = {
     <div class="sec">Cor</div><div class="cores">${Object.keys(CORES).map(n => `<button class="${s.cor === n ? 'on' : ''}" style="background:${CORES[n][0]}" data-a="cor:${n}" aria-label="${n}"></button>`).join('')}</div>
     <div class="sec">Ler notificações</div><button class="card op" data-a="permitir">Acesso<span style="color:${s.acesso ? '#4cd27a' : '#ff6b5e'}">${s.acesso ? 'Liberado' : 'Liberar'}</span></button>
     ${Object.keys(s.apps).map(k => `<button class="card op ${s.apps[k] ? 'on' : ''}" data-a="app:${k}">${k}<i class="chave"></i></button>`).join('')}
-    <div class="sec">Versão ${esc(s.versao)}</div><button class="card op" data-a="${s.novaVersao ? 'atualizar' : 'procurar'}">${s.novaVersao ? 'Atualizar para ' + esc(s.novaVersao) : s.consulta || 'Procurar atualização'}</button>
+    <div class="sec">Versão ${esc(s.versao)}</div>${atualizacao() || `<button class="card op" data-a="procurar">${s.verificando ? '<span><i class="girando"></i>Verificando…</span>' : s.consulta || 'Verificar atualização'}</button>`}
     <div class="sobre-mee"><img src="mee.png" alt="mee"></div></div>`
 };
 
@@ -136,6 +149,7 @@ window.ditado = (pedido, texto) => {
 };
 /** chamado pelo nativo quando há Release mais nova */
 window.novaVersao = (v, manual) => {
+  s.verificando = false;
   s.novaVersao = v === 'erro' ? '' : v;
   s.consulta = !manual || s.novaVersao ? '' : v === 'erro' ? 'Sem resposta do GitHub' : 'Já é a mais nova';
   if (s.consulta) falar(s.consulta);
@@ -181,8 +195,9 @@ function agir(a) {
   else if (c === 'rapida') enviar(x);
   else if (c === 'fechar') fechar();
   else if (c === 'chamada') { N.chamada(x === '1'); s.chamada = null; }
-  else if (c === 'procurar') { if (N) N.procurarAtualizacao(true); }
-  else if (c === 'atualizar') { if (N) N.atualizar(); }
+  else if (c === 'procurar') { if (N) { s.verificando = true; s.consulta = ''; N.procurarAtualizacao(true); } }
+  else if (c === 'atualizar') { if (N) N.atualizar(); setTimeout(tique, 200); }
+  else if (c === 'instalar') { if (N && !Nav.guiando()) N.instalar(); }
   else Nav.agir(c, x);
   salvarAjustes();
   desenha();
@@ -206,6 +221,7 @@ function tique() {
   s.acesso = !!e.acesso;
   s.gps = e.gps || null;
   s.local = e.local || '';
+  s.upd = e.atualizacao || null;
   s.musica = e.musica || null;
   s.atividades = e.atividades || [];
   // em movimento: entra acima de 6 km/h, sai depois de 5 s quase parado (a pé não trava)

@@ -46,6 +46,12 @@ body{padding:0;gap:0;display:block;height:100vh;overflow:hidden;min-height:0;bac
 .ajuste{margin:8px;text-align:center;font-size:20px}.ajuste small{display:block;font-size:15px}
 .girando{display:inline-block;width:18px;height:18px;margin-right:8px;border-radius:50%;border:3px solid #555;border-top-color:var(--lar);animation:gira 1s linear infinite;vertical-align:middle}
 @keyframes gira{to{transform:rotate(360deg)}}
+.upd{padding:10px 16px}.upd>div:first-child{display:flex;justify-content:space-between;gap:8px;font-size:18px}.upd small{opacity:.7}
+.prog{height:10px;border-radius:5px;background:#33353b;overflow:hidden;margin:8px 0 4px}.prog i{display:block;height:100%;background:var(--lar);transition:width .8s linear}
+.prog.indef i{animation:vaivem 1.2s ease-in-out infinite alternate}
+@keyframes vaivem{from{transform:translateX(0)}to{transform:translateX(185%)}}
+#nav .pil.baixa{padding:4px 10px;font-size:13px}
+.cats4[hidden]{display:none}
 .so-externa,#fone .so-externa{display:none}
 .h1{display:flex;flex-direction:column;gap:10px;flex:1;min-height:0}
 .bat{padding:8px 16px;width:100%;min-height:64px;text-align:left}
@@ -110,4 +116,4 @@ corpo = '''<div id="fone"><main id="tela"><div id="conteudo"></div>
 <div id="sobre-tela"></div></main></div>'''
 open('web/index.html', 'w', encoding='utf-8', newline='\n').write(
     '<!doctype html>\n<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">\n<style>'
-    + css + extra + '</style></head><body>\n' + corpo + '\n<script>\n' + icones + '</script>\n<script src="app.js"></script>\n<script src="nav.js"></script>\n</body></html>\n')
+    + css + extra + '</style></head><body>\n' + corpo + '\n<script>\n' + icones + '</script>\n<script src="config.js"></script>\n<script src="app.js"></script>\n<script src="nav.js"></script>\n</body></html>\n')
