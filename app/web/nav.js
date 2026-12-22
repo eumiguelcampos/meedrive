@@ -4,7 +4,7 @@
 const Nav = (() => {
   const BUSCA = 'https://photon.komoot.io/api/', ROTAS = 'https://valhalla1.openstreetmap.de/', OVER = 'https://overpass-api.de/api/interpreter';
   let mapa, seta, eu = null, destino = null, opcoes = [], sel = 0, rota = null, parada = null, marcos = [];
-  let q = '', sugeridos = [], categoria = null, achados = [], editando = null, salvando = null, opc = false;
+  let porEndereco = false, ajuste = null, pedidoCat = 0, q = '', sugeridos = [], categoria = null, achados = [], editando = null, salvando = null, opc = false;
   let aviso = '', limite = 0, consultado = 0, onde = null, radares = [], pistas = [], seguindo = true, pedidoRota = 0, pedidoBusca = 0, espera = 0;
   let lugares = ler('meedrive.lugares', [{ id: 'casa', nome: 'Casa', var: [] }, { id: 'trab', nome: 'Trabalho', var: [] }]);
   const salvar = () => gravar('meedrive.lugares', lugares);
@@ -55,8 +55,8 @@ const Nav = (() => {
     while (k < t.length) { lat += num(); lon += num(); pontos.push([lon / 1e6, lat / 1e6]); }
     return pontos;
   }
-  async function valhalla(acao, pedido) {
-    const r = await fetch(ROTAS + acao + '?json=' + encodeURIComponent(JSON.stringify(pedido)));
+  async function valhalla(acao, pedido, corpo) {
+    const r = await (corpo ? fetch(ROTAS + acao, { method: 'POST', body: JSON.stringify(pedido) }) : fetch(ROTAS + acao + '?json=' + encodeURIComponent(JSON.stringify(pedido))));
     return r.json();
   }
   function via(manobras) {
@@ -158,7 +158,7 @@ const Nav = (() => {
       const el = document.createElement('div');
       el.innerHTML = '<svg viewBox="0 0 40 44" style="width:40px;height:44px"><path d="M20 2l18 40-18-9-18 9z" style="fill:#fff;stroke:#000"/></svg>';
       seta = new maplibregl.Marker({ element: el, rotationAlignment: 'map' }).setLngLat(mapa.getCenter()).addTo(mapa);
-      mapa.on('load', () => { pintar(); acompanhar(); });
+      mapa.on('load', () => { pintar(); acompanhar(); centrarAjuste(); });
       // qualquer gesto da pessoa (arrastar, pinça, girar) solta o mapa e mostra o botão de centralizar
       const soltar = e => { if (e.originalEvent && seguindo) { seguindo = false; desenha(); } };
       ['dragstart', 'zoomstart', 'rotatestart', 'pitchstart'].forEach(n => mapa.on(n, soltar));
@@ -178,7 +178,7 @@ const Nav = (() => {
     marcos.forEach(m => m.remove());
     const ponto = (p, cor) => new maplibregl.Marker({ color: cor, scale: .8 }).setLngLat([p.lon, p.lat]).addTo(mapa);
     marcos = [];
-    if (destino && destino.lat) marcos.push(ponto(destino, '#ffffff'));
+    if (destino && destino.lat && !ajuste) marcos.push(ponto(destino, '#ffffff'));
     if (parada) marcos.push(ponto(parada, corDestaque()));
     const v = rota && rota.variacao;
     if (v) (v.paradas || []).forEach(p => marcos.push(ponto(p, '#ffb06a')));
@@ -207,7 +207,7 @@ const Nav = (() => {
     if (!o) return;
     rota = Object.assign({}, o, { destino, acumulado: medir(o.pontos), i: 0, fora: 0, calculada: Date.now(), ditas: {}, avisados: {} });
     seguindo = true; radares = []; pistas = [];
-    buscarVia(rota);
+    buscarVia(rota); limitesDaRota(rota);
     falar('Vamos. ' + (o.nome.indexOf('Atalho') === 0 ? 'Na contramão, desça e empurre. ' : '') + (o.manobras[0] ? o.manobras[0].instruction : ''));
     ir('nav');
   }
@@ -234,14 +234,33 @@ const Nav = (() => {
         Object.assign(r, nova);
       }
       Object.assign(r, { acumulado: medir(r.pontos), i: 0, ditas: {} });
-      pintar(); buscarVia(r); falar('Rota recalculada');
+      r.limites = null; pintar(); buscarVia(r); limitesDaRota(r); falar('Rota recalculada');
     } catch (e) { aviso = 'Sem internet'; }
   }
 
   // ---------- radares e faixas do caminho (OpenStreetMap) ----------
+  /* o pedido sai pelo nativo: sem bloqueio de CORS e com o app identificado. No navegador de teste, fetch. */
+  const esperando = {};
+  let pedidos = 0;
+  window.httpFim = (id, status, texto) => { const f = esperando[id]; delete esperando[id]; if (f) f({ status, texto }); };
+  function http(url, corpo) {
+    if (N && N.http) return new Promise(ok => { const id = ++pedidos; esperando[id] = ok; N.http(id, url, corpo || ''); });
+    return fetch(url, corpo ? { method: 'POST', body: corpo, headers: { 'Content-Type': 'application/x-www-form-urlencoded' } } : {})
+      .then(async r => ({ status: r.status, texto: await r.text() }), e => ({ status: 0, texto: String(e) }));
+  }
+  /* servidores públicos caem e lotam: tenta o próximo, e nunca devolve falha como lista vazia */
+  const ESPELHOS = ['https://overpass.openstreetmap.fr/api/interpreter', OVER, 'https://overpass.private.coffee/api/interpreter'];
   async function overpass(consulta) {
-    const r = await fetch(OVER, { method: 'POST', body: new URLSearchParams({ data: consulta }) });
-    return (await r.json()).elements;
+    const falhas = [];
+    for (const url of ESPELHOS) {
+      const r = await http(url, 'data=' + encodeURIComponent(consulta));
+      let j = null;
+      if (r.status === 200) try { j = JSON.parse(r.texto); } catch (e) { /* página de erro com status 200 */ }
+      if (j && j.elements && !/error|timed out/i.test(j.remark || '')) return j.elements;
+      falhas.push(url.split('/')[2] + ' ' + (r.status || 'sem conexão'));
+    }
+    console.error('overpass: ' + falhas.join(', '));
+    throw new Error(falhas.join(', '));
   }
   async function buscarVia(r) {
     if (!motor()) return;
@@ -313,31 +332,57 @@ const Nav = (() => {
   }
 
   // ---------- categorias: ordenadas pelo desvio ----------
-  const CATS = { Postos: ['posto', 'amenity=fuel'], Eletropostos: ['raio', 'amenity=charging_station'], Comida: ['comida', 'amenity~"restaurant|fast_food"'], Estacionar: ['p', 'amenity=parking'] };
+  const CATS = {
+    Postos: ['posto', 'amenity=fuel', 'Posto sem nome'], Eletropostos: ['raio', 'amenity=charging_station', 'Eletroposto sem nome'],
+    Comida: ['comida', 'amenity~"^(restaurant|fast_food|cafe)$"', 'Lugar para comer sem nome'], Estacionar: ['p', 'amenity=parking', 'Estacionamento sem nome']
+  };
+  const cache = {};
+  let estadoCat = '';
   async function procurar(cat) {
-    categoria = cat; achados = []; q = ''; sugeridos = [];
-    if (!eu) { aviso = 'Esperando o GPS'; return ir('destinos'); }
-    aviso = 'Buscando…'; ir('destinos');
+    categoria = cat; achados = []; q = ''; sugeridos = []; aviso = '';
+    const pedido = ++pedidoCat;
+    if (!eu || eu.idade > 60) { estadoCat = 'gps'; return ir('destinos'); }
+    estadoCat = 'carregando'; ir('destinos');
     const para = rota ? rota.destino : null;
-    const caminho = rota ? rota.pontos.slice(rota.i) : [];
-    const centros = caminho.length ? [0, .2, .4, .6, .85].map(f => caminho[Math.round((caminho.length - 1) * f)]) : [[eu.lon, eu.lat]];
-    const filtro = centros.map(c => `nwr[${CATS[cat][1]}](around:${caminho.length ? 900 : 4000},${c[1].toFixed(5)},${c[0].toFixed(5)});`).join('');
+    const resto = rota ? rota.pontos.slice(rota.i) : [];
+    const passo = Math.max(1, Math.ceil(resto.length / 60));
+    const linha = resto.filter((x, k) => !(k % passo) || k === resto.length - 1).map(p => p[1].toFixed(5) + ',' + p[0].toFixed(5)).join(',');
+    const chave = [cat, s.v, eu.lat.toFixed(3), eu.lon.toFixed(3), para ? para.nome : ''].join('|');
+    let itens;
     try {
-      let itens = (await overpass(`[out:json][timeout:20];(${filtro});out center 60;`))
-        .map(x => ({ nome: (x.tags && (x.tags.name || x.tags.brand || x.tags.operator)) || cat, lat: x.lat || (x.center && x.center.lat), lon: x.lon || (x.center && x.center.lon) }))
-        .filter(x => x.lat).sort((a, b) => metros([eu.lon, eu.lat], [a.lon, a.lat]) - metros([eu.lon, eu.lat], [b.lon, b.lat])).slice(0, 10);
-      if (itens.length) {
-        const locais = itens.map(x => ({ lat: x.lat, lon: x.lon })), fim = para ? [{ lat: para.lat, lon: para.lon }] : [];
-        const t = (await valhalla('sources_to_targets', Object.assign({ sources: [{ lat: eu.lat, lon: eu.lon }].concat(locais), targets: locais.concat(fim) }, custo()))).sources_to_targets;
-        const tempo = (a, c) => t[a] && t[a][c] && t[a][c].time != null ? t[a][c].time : Infinity, n = locais.length;
-        itens.forEach((x, k) => x.desvio = para ? tempo(0, k) + tempo(k + 1, n) - tempo(0, n) : tempo(0, k));
-        itens = itens.filter(x => isFinite(x.desvio)).sort((a, b) => a.desvio - b.desvio).slice(0, 6);
+      if (cache[chave] && Date.now() - cache[chave].quando < 120000) itens = cache[chave].itens;
+      else {
+        const raios = linha ? [300, 800, 2000] : [2000, 5000, 10000];
+        for (const raio of raios) {
+          const onde = linha ? linha : eu.lat.toFixed(5) + ',' + eu.lon.toFixed(5);
+          itens = (await overpass(`[out:json][timeout:15];nwr[${CATS[cat][1]}](around:${raio},${onde});out center 300;`))
+            .map(x => ({ nome: (x.tags && (x.tags.name || x.tags.brand || x.tags.operator)) || CATS[cat][2], lat: x.lat || (x.center && x.center.lat), lon: x.lon || (x.center && x.center.lon) }))
+            .filter(x => x.lat && x.lon);
+          if (pedido !== pedidoCat) return;
+          if (itens.length >= 4) break;
+        }
+        const longe = x => metros([eu.lon, eu.lat], [x.lon, x.lat]);
+        itens = itens.sort((a, b) => longe(a) - longe(b)).slice(0, 9);   // o servidor de tempos aceita no máximo 100 pares (10 origens × 10 destinos)
+        if (itens.length) try {
+          const locais = itens.map(x => ({ lat: x.lat, lon: x.lon })), fim = para ? [{ lat: para.lat, lon: para.lon }] : [];
+          const t = (await valhalla('sources_to_targets', Object.assign({ sources: [{ lat: eu.lat, lon: eu.lon }].concat(locais), targets: locais.concat(fim) }, custo()))).sources_to_targets;
+          const tempo = (a, c) => t[a] && t[a][c] && t[a][c].time != null ? t[a][c].time : Infinity, n = locais.length;
+          itens.forEach((x, k) => { const d = para ? tempo(0, k) + tempo(k + 1, n) - tempo(0, n) : tempo(0, k); if (isFinite(d)) x.desvio = d; x.comDestino = !!para; });
+          itens.sort((a, b) => (a.desvio === undefined ? 1e9 : a.desvio) - (b.desvio === undefined ? 1e9 : b.desvio));
+        } catch (e) { /* sem tempos: fica a ordem por distância */ }
+        itens = itens.slice(0, 6);
+        cache[chave] = { quando: Date.now(), itens };
       }
-      if (categoria !== cat) return;
-      achados = itens.map(x => Object.assign(x, { comDestino: !!para }));
-      aviso = achados.length ? '' : 'Nada por perto';
-    } catch (e) { aviso = 'A busca não respondeu'; }
+      if (pedido !== pedidoCat) return;
+      achados = itens; estadoCat = itens.length ? '' : 'vazio';
+    } catch (e) { if (pedido !== pedidoCat) return; estadoCat = 'erro'; }
     desenha();
+  }
+  function telaCategoria() {
+    if (estadoCat === 'carregando') return '<div class="msg"><i class="girando"></i>Buscando…</div>';
+    if (estadoCat === 'erro' || estadoCat === 'gps') return `<div class="msg">${estadoCat === 'gps' ? 'Sem posição do GPS' : 'Os servidores de locais não responderam'}</div><button class="card op" data-a="cat:${categoria}" style="justify-content:center">Tentar de novo</button>`;
+    if (estadoCat === 'vazio') return `<div class="msg">Nenhum resultado em até ${rota ? '2 km do caminho' : '10 km'}</div>`;
+    return achados.map((x, k) => linha('local:' + k, x.nome, eu ? dist(metros([eu.lon, eu.lat], [x.lon, x.lat])) : '', x.desvio === undefined ? '' : `<em>${x.comDestino ? '+' : ''}${minutos(x.desvio)}</em>`)).join('');
   }
   async function escolherLocal(x) {
     categoria = null;
@@ -356,6 +401,7 @@ const Nav = (() => {
   async function buscar(texto) {
     const pedido = ++pedidoBusca;
     const perto = eu ? `&lat=${eu.lat.toFixed(4)}&lon=${eu.lon.toFixed(4)}` : '';
+    const num = separar(texto).num;
     try {
       const r = await (await fetch(`${BUSCA}?limit=6&q=${encodeURIComponent(texto)}${perto}`)).json();
       if (pedido !== pedidoBusca) return false;
@@ -363,29 +409,151 @@ const Nav = (() => {
         const p = f.properties, lon = f.geometry.coordinates[0], lat = f.geometry.coordinates[1];
         const titulo = p.name || [p.street, p.housenumber].filter(Boolean).join(', ') || p.city || 'Local';
         const det = [p.name && p.street ? [p.street, p.housenumber].filter(Boolean).join(', ') : '', p.district, p.city].filter(Boolean).join(' · ');
-        return { nome: titulo, det, lat, lon };
+        return { nome: titulo, det, lat, lon, num: p.housenumber || '' };
       });
-      aviso = sugeridos.length ? '' : 'Nada encontrado';
+      // com número digitado, resultado sem o mesmo número não entra: senão o número some ao escolher
+      if (num) sugeridos = sugeridos.filter(x => x.num === num && mesmaRua(separar(texto).rua, x.nome + ' ' + x.det));
+      aviso = sugeridos.length || num ? '' : 'Nada encontrado';
     } catch (e) { if (pedido !== pedidoBusca) return false; sugeridos = []; aviso = 'Sem internet'; }
-    const caixa = $('#sug');
-    if (caixa) caixa.innerHTML = lista();
+    mostrar();
+    return true;
+  }
+  const mostrar = () => { const caixa = $('#sug'); if (caixa) caixa.innerHTML = lista(); };
+
+  /** "Rua Nome, 123 - Bairro, Cidade", com ou sem CEP */
+  function separar(texto) {
+    const cep = (texto.match(/\b\d{5}-?\d{3}\b/) || [''])[0];
+    let t = texto.replace(cep, ' ').replace(/\bcep\b:?/i, ' ').replace(/\s+/g, ' ').replace(/^[\s,\-–]+|[\s,\-–]+$/g, '');
+    const fixo = (t.match(/^(rua|avenida|av\.?|travessa|estrada|rodovia|quadra)\s+\d+(?=\D|$)/i) || [''])[0];   // "Rua 13": o número é o nome
+    const cauda = t.slice(fixo.length);
+    let m = cauda.match(/^(.*?)\s*(?:,\s*(?:n[º°o]?\.?\s*)?|\s+(?:n[º°]\.?\s*|n[úu]mero\s+)?)(\d{1,5})(?=\s*(?:[,\-–]|$))(.*)$/i)
+      || cauda.match(/^(.*?\S)\s+(\d{1,5})\s+(?!(?:de|do|da|dos|das)\b)(\D+)$/i);
+    let rua = t, num = '', resto = '';
+    if (m && (fixo + m[1]).trim()) { rua = (fixo + m[1]).trim(); num = m[2]; resto = m[3]; }
+    else { const p = t.split(/\s*,\s*|\s+[-–]\s+/); rua = p[0]; resto = p.slice(1).join(','); }
+    const partes = resto.split(/\s*,\s*|\s+[-–]\s+/).map(x => x.replace(/^[\s\-–]+|[\s\-–]+$/g, '')).filter(x => x && !/^[A-Za-z]{2}$/.test(x));
+    return { rua, num, cep: cep.replace(/^(\d{5})-?/, '$1-'), bairro: partes.length > 1 ? partes[0] : '', cidade: partes.length ? partes[partes.length - 1] : '' };
+  }
+  /* "Avenida Paulista" não pode aceitar outra rua só porque o número bate ou o bairro se chama Paulista */
+  const miolo = t => simples(t || '').replace(/[.,]/g, ' ').split(/\s+/).filter(w => w && !/^(rua|r|avenida|av|travessa|estrada|rodovia|alameda|praca|de|da|do|dos|das)$/.test(w));
+  const mesmaRua = (digitada, achada) => { const b = miolo(achada); return miolo(digitada).every(w => b.indexOf(w) >= 0); };
+  const pareceEndereco = t => { const e = separar(t); return !!(e.num || e.cep); };
+
+  let ultimoNominatim = 0;
+  async function nominatim(campos) {
+    const falta = 1100 - (Date.now() - ultimoNominatim);           // regra do servidor: um pedido por segundo
+    if (falta > 0) await new Promise(ok => setTimeout(ok, falta));
+    ultimoNominatim = Date.now();
+    const p = Object.assign({ format: 'jsonv2', addressdetails: 1, limit: 5, countrycodes: 'br', 'accept-language': 'pt-BR' }, campos);
+    if (eu) p.viewbox = [eu.lon - .25, eu.lat + .25, eu.lon + .25, eu.lat - .25].map(x => x.toFixed(3)).join(',');
+    const r = await http('https://nominatim.openstreetmap.org/search?' + Object.keys(p).filter(k => p[k]).map(k => k + '=' + encodeURIComponent(p[k])).join('&'));
+    if (r.status !== 200) throw new Error('Nominatim ' + r.status);
+    return JSON.parse(r.texto);
+  }
+  /** posição do número ao longo da rua, pelos números vizinhos já mapeados */
+  async function estimar(rua, num, lat, lon) {
+    const n = +num, perto = `(around:4000,${lat.toFixed(5)},${lon.toFixed(5)})`, via = rua.replace(/["\\]/g, '');
+    const e = await overpass(`[out:json][timeout:15];(nwr["addr:housenumber"]["addr:street"="${via}"]${perto};way[highway]["name"="${via}"]${perto};);out geom;`);
+    const casas = e.filter(x => x.tags && x.tags['addr:housenumber']).map(x => ({ n: parseInt(x.tags['addr:housenumber'], 10),
+      lat: x.lat || (x.bounds && (x.bounds.minlat + x.bounds.maxlat) / 2), lon: x.lon || (x.bounds && (x.bounds.minlon + x.bounds.maxlon) / 2) })).filter(x => x.n && x.lat);
+    const igual = casas.find(x => x.n === n);
+    if (igual) return { lat: igual.lat, lon: igual.lon, exato: true };
+    const antes = casas.filter(x => x.n < n).sort((a, b) => b.n - a.n)[0], depois = casas.filter(x => x.n > n).sort((a, b) => a.n - b.n)[0];
+    let p = null;
+    if (antes && depois) { const f = (n - antes.n) / (depois.n - antes.n); p = [antes.lon + (depois.lon - antes.lon) * f, antes.lat + (depois.lat - antes.lat) * f]; }
+    else { const v = antes || depois; if (v && Math.abs(v.n - n) <= 60) p = [v.lon, v.lat]; }
+    if (!p) return null;
+    let melhor = { d: 1e9, p };                                     // encosta o ponto no traçado da rua
+    e.filter(x => x.type === 'way' && x.geometry && x.tags && x.tags.highway).forEach(w => {
+      for (let k = 1; k < w.geometry.length; k++) {
+        const a = [w.geometry[k - 1].lon, w.geometry[k - 1].lat], b = [w.geometry[k].lon, w.geometry[k].lat], x = noTrecho(p, a, b);
+        if (x.d < melhor.d) melhor = { d: x.d, p: [a[0] + (b[0] - a[0]) * x.t, a[1] + (b[1] - a[1]) * x.t] };
+      }
+    });
+    return { lon: melhor.p[0], lat: melhor.p[1], exato: false, estimado: true };
+  }
+  async function buscarEndereco(texto) {
+    const pedido = ++pedidoBusca, e = separar(texto);
+    clearTimeout(espera);          // a sugestão automática atrasada não pode cancelar esta busca
+    q = texto; sugeridos = []; aviso = 'Procurando o endereço…'; porEndereco = true; mostrar();
+    try {
+      if (e.cep) try {
+        const r = await http('https://viacep.com.br/ws/' + e.cep.replace('-', '') + '/json/');
+        const c = r.status === 200 ? JSON.parse(r.texto) : {};
+        if (c.logradouro && (!e.rua || e.rua === e.cidade)) e.rua = c.logradouro;
+        if (c.localidade) { e.cidade = c.localidade; e.bairro = e.bairro || c.bairro; e.uf = c.uf; }
+      } catch (erro) { /* segue só com o que foi digitado */ }
+      const tentativas = [];
+      const est = rua => ({ street: rua, city: e.cidade, state: e.uf });
+      if (e.rua) {
+        if (e.num && e.cep) tentativas.push(Object.assign(est(e.num + ' ' + e.rua), { postalcode: e.cep }));
+        if (e.num) tentativas.push(est(e.num + ' ' + e.rua));
+        tentativas.push(est(e.rua));
+        if (e.cidade) tentativas.push({ q: [e.rua, e.bairro, e.cidade].filter(Boolean).join(', ') }, { q: e.rua + ', ' + e.cidade });
+        tentativas.push({ q: e.rua });
+      }
+      if (e.cep) tentativas.push({ postalcode: e.cep });
+      let achou = [];
+      for (const t of tentativas) {
+        achou = (await nominatim(t)).filter(x => t.street === undefined && !t.q ? true : (x.address.road || x.category === 'highway') && (!e.rua || mesmaRua(e.rua, x.address.road || x.name)));
+        if (pedido !== pedidoBusca) return false;
+        if (achou.length) break;
+      }
+      const tem = (x, v) => v && simples(Object.values(x.address).join(' ')).indexOf(simples(v)) >= 0 ? 1 : 0;
+      achou.sort((a, b) => tem(b, e.bairro) - tem(a, e.bairro));
+      const vistos = {};
+      const lista = [];
+      for (const x of achou) {
+        const a = x.address, rua = a.road || e.rua || a.postcode, bairro = a.suburb || a.neighbourhood || a.city_district || '', cidade = a.city || a.town || a.municipality || '';
+        const exato = !!e.num && a.house_number === e.num;
+        const chave = exato ? 'exato' : rua + bairro + cidade;
+        if (vistos[chave] || lista.length >= 3) continue;
+        vistos[chave] = true;
+        const d = { nome: e.num ? rua + ', ' + e.num : rua, det: [bairro, cidade].filter(Boolean).join(' · '), lat: +x.lat, lon: +x.lon, aprox: !exato };
+        if (!exato && e.num && a.road && lista.length < 2) try {
+          const p = await estimar(a.road, e.num, d.lat, d.lon);
+          if (p) Object.assign(d, { lat: p.lat, lon: p.lon, aprox: !p.exato });
+        } catch (erro) { /* fica no meio da rua, marcado como aproximado */ }
+        if (pedido !== pedidoBusca) return false;
+        lista.push(d);
+      }
+      sugeridos = lista.sort((a, b) => a.aprox - b.aprox);
+      aviso = sugeridos.length ? '' : 'Endereço não encontrado';
+    } catch (erro) { if (pedido !== pedidoBusca) return false; console.error(erro.message); aviso = 'A busca de endereço não respondeu. Toque em buscar de novo'; }
+    mostrar();
     return true;
   }
   function digitou(texto) {
-    q = texto; categoria = null; aviso = ''; sugeridos = []; pedidoBusca++;
+    q = texto; categoria = null; aviso = ''; sugeridos = []; porEndereco = false; pedidoBusca++;
     document.querySelectorAll('[data-a="opcoes"], .opc').forEach(e => e.hidden = !!q);
     clearTimeout(espera);
     if (q.trim().length >= 3) { aviso = 'Buscando…'; espera = setTimeout(() => buscar(q), 500); }
-    const caixa = $('#sug');
-    if (caixa) caixa.innerHTML = lista();
+    mostrar();
   }
   function usar(d) {
     if (salvando) {
+      if (d.aprox) return ajustar(d);
       const l = lugares.find(x => x.id === salvando);
       Object.assign(l, { lat: d.lat, lon: d.lon, det: d.nome, var: [] });
       salvando = null; q = ''; sugeridos = []; salvar(); aviso = ''; return;
     }
-    abrirDestino({ nome: d.nome, lat: d.lat, lon: d.lon });
+    if (d.aprox && !travado()) return ajustar(d);
+    abrirDestino({ nome: d.nome, lat: d.lat, lon: d.lon, aprox: d.aprox });
+  }
+  /** pino no centro do mapa: a pessoa arrasta até o lugar exato */
+  function ajustar(d) {
+    ajuste = { nome: d.nome, lat: d.lat, lon: d.lon }; rota = null; seguindo = false;
+    ir('nav');
+    centrarAjuste();
+  }
+  function centrarAjuste() { if (mapa && ajuste) mapa.jumpTo({ center: [ajuste.lon, ajuste.lat], zoom: 17, pitch: 0, bearing: 0 }); }
+  function confirmarPino(guardar) {
+    if (!ajuste || !mapa) return;
+    const c = mapa.getCenter(), d = { nome: ajuste.nome, lat: c.lat, lon: c.lng };
+    ajuste = null; seguindo = true; noMapa = false; mapa.setPitch(45);
+    if (salvando) { const id = salvando; usar(d); ir('destinos'); return id; }
+    if (guardar) { const novo = { id: 'l' + Date.now(), nome: d.nome.slice(0, 30), lat: d.lat, lon: d.lon, var: [] }; lugares.push(novo); salvar(); return abrirDestino(novo); }
+    abrirDestino(d);
   }
   function lugar(id) {
     const l = lugares.find(x => x.id === id);
@@ -395,6 +563,11 @@ const Nav = (() => {
   }
   async function entender(texto) {
     const t = simples(texto).replace(/^(ir|vamos|me leva|leva|navegar|rota)\s+((pra|para|ate|ao|a)\s+)?((o|a)\s+)?/, '');
+    if (pareceEndereco(texto)) {
+      categoria = null; ir('destinos');
+      if (await buscarEndereco(texto.replace(/^\s*(ir|vamos|me leva|leva|navegar|rota)\s+((pra|para|at[eé]|ao|a)\s+)?((o|a)\s+)?/i, '')) && travado() && sugeridos.length) usar(sugeridos[0]);
+      return;
+    }
     const cat = /eletroposto|carregador/.test(t) ? 'Eletropostos' : /posto|gasolina/.test(t) ? 'Postos' : /comida|restaurante|lanch/.test(t) ? 'Comida' : /estaciona/.test(t) ? 'Estacionar' : null;
     if (cat) return procurar(cat);
     const l = lugares.find(x => x.lat && (t === simples(x.nome) || t.endsWith(' ' + simples(x.nome))));
@@ -409,8 +582,10 @@ const Nav = (() => {
   const linha = (a, titulo, det, fim) => `<button class="card rota" data-a="${a}"><span>${esc(titulo)}${det ? `<small>${esc(det)}</small>` : ''}</span>${fim || ''}</button>`;
   function lista() {
     const msg = aviso ? `<div class="msg">${esc(aviso)}</div>` : '';
-    if (categoria) return msg + achados.map((x, k) => linha('local:' + k, x.nome, eu ? dist(metros([eu.lon, eu.lat], [x.lon, x.lat])) : '', `<em>${x.comDestino ? '+' : ''}${minutos(x.desvio)}</em>`)).join('');
-    if (q.trim() && !travado()) return msg + sugeridos.map((d, k) => linha('sug:' + k, d.nome, [d.det, eu ? dist(metros([eu.lon, eu.lat], [d.lon, d.lat])) : ''].filter(Boolean).join(' · '))).join('');
+    if (categoria) return telaCategoria();
+    const rows = () => sugeridos.map((d, k) => linha('sug:' + k, d.nome, [d.aprox ? '⚠ posição aproximada' : '', d.det, eu ? dist(metros([eu.lon, eu.lat], [d.lon, d.lat])) : ''].filter(Boolean).join(' · '))).join('');
+    if (porEndereco && q.trim()) return msg + rows();
+    if (q.trim() && !travado()) return (pareceEndereco(q) || /^(rua|r\.|av|avenida|travessa|estrada|alameda|pra[cç]a)\b/i.test(q.trim()) ? linha('endereco', 'Buscar endereço', q.trim()) : '') + msg + rows();
     return msg + lugares.filter(l => !travado() || l.id === 'casa' || l.id === 'trab').map(l => {
       const icone = l.id === 'casa' ? '⌂ ' : l.id === 'trab' ? '▣ ' : '★ ';
       if (editando === l.id && !travado()) return `<div class="par"><button data-a="aqui:${l.id}">Usar este local</button><button data-a="buscarpara:${l.id}">Buscar endereço</button>${l.id === 'casa' || l.id === 'trab' ? '' : `<button data-a="excluir:${l.id}">Excluir</button>`}</div>`;
@@ -428,7 +603,7 @@ const Nav = (() => {
   function telaRotas() {
     const salvo = destino && lugares.some(l => l.id === destino.id), o = opcoes[sel];
     return `<div class="tela"><div class="topo"><button class="redondo" data-a="ir:destinos" aria-label="Voltar">${i('volta')}</button><h1>${esc(destino ? destino.nome.slice(0, 16) : 'Rotas')}</h1>${!destino || salvo || travado() ? '<span style="width:56px"></span>' : '<button class="redondo" data-a="salvar" aria-label="Salvar local">★</button>'}</div>
-    ${aviso ? `<div class="msg">${esc(aviso)}</div>` : ''}<div class="lista">${opcoes.map((x, k) => `<button class="card rota ${k === sel ? 'on' : ''}" data-a="sel:${k}"><b>${minutos(x.tempo)}</b><span>${x.variacao && x.variacao.fixa ? '📌 ' : ''}${esc(x.nome)}<small class="${x.aprendida ? 'apr' : ''}">${dist(x.metros)}${x.aprendida ? ' · aprendida' : ''}</small></span></button>`).join('')}
+    ${aviso ? `<div class="msg">${esc(aviso)}</div>` : ''}${destino && destino.aprox ? '<button class="card op" data-a="ajustar">⚠ Posição aproximada<span>Ajustar pino</span></button>' : ''}<div class="lista">${opcoes.map((x, k) => `<button class="card rota ${k === sel ? 'on' : ''}" data-a="sel:${k}"><b>${minutos(x.tempo)}</b><span>${x.variacao && x.variacao.fixa ? '📌 ' : ''}${esc(x.nome)}<small class="${x.aprendida ? 'apr' : ''}">${dist(x.metros)}${x.aprendida ? ' · aprendida' : ''}</small></span></button>`).join('')}
     ${o && o.aprendida && !travado() ? `<div class="par"><button data-a="fixar">${o.variacao.fixa ? 'Desafixar' : 'Fixar'}</button><button data-a="apagar">Apagar</button></div>` : ''}</div>
     ${opcoes.length ? '<button class="cta" data-a="iniciar">Iniciar</button>' : ''}
     ${inicio()}</div>`;
@@ -438,18 +613,43 @@ const Nav = (() => {
   const resumo = () => rota && rota.prox ? `<button class="card manobra" data-a="ir:nav">${flecha(rota.prox.type)}<div><b>${dist(rota.ate)}</b><span>${esc(rota.prox.rua)}</span></div></button>` : '';
   const pintado = {};
   const por = (id, html) => { if (pintado[id] !== html) $(id).innerHTML = pintado[id] = html; };
+  const velocidade = () => !eu || eu.idade > 6 ? null : Math.round(suave);
   function painel() {
+    if (ajuste) {
+      por('#n-topo', '<div class="card ajuste">⚠ Posição aproximada<small>Arraste o mapa até o lugar certo</small></div><div class="pino"></div>');
+      por('#n-lado', '');
+      por('#n-baixo', `<button class="cta" data-a="pino">Usar este ponto</button><div class="card eta"><button class="para" data-a="pino:salvar">★ Usar e salvar</button><button class="quad x" data-a="ir:destinos" aria-label="Voltar">${i('volta')}</button></div>`);
+      return;
+    }
     por('#n-topo', rota && rota.prox ? `<div class="card manobra col"><div>${flecha(rota.prox.type)}<div><b>${dist(rota.ate)}</b><span>${esc(rota.prox.rua)}</span></div></div>${motor() && rota.ate < 500 ? faixas(rota.prox.indice, rota.prox.type) : ''}</div>` : '');
-    const radar = radarAFrente();
-    por('#n-lado', `<div class="card pil">${motor() && limite ? `<i class="limite">${limite}</i>` : ''}<div><b>${Math.round(eu ? eu.vel : 0)}</b>km/h</div></div>${radar ? `<div class="card pil radar">${i('radar')}<span>Radar<br>${dist(radar.d)}</span></div>` : ''}${seguindo ? '' : `<button class="card centrar" data-a="centralizar" aria-label="Centralizar">${MIRA}</button>`}`);
+    const radar = radarAFrente(), v = velocidade();
+    por('#n-lado', `<div class="card pil velocimetro ${v !== null && limite && v > limite + s.tol ? 'acima' : ''}"><i class="placa">${limite || '—'}</i><div><b>${v === null ? '--' : v}</b>${v === null ? 'sem GPS' : 'km/h'}</div></div>${radar ? `<div class="card pil radar">${i('radar')}<span>Radar<br>${dist(radar.d)}</span></div>` : ''}<button class="card redondinho" data-a="voz" aria-label="Comando de voz">${i('mic')}</button>${seguindo ? '' : `<button class="card redondinho" data-a="centralizar" aria-label="Centralizar">${MIRA}</button>`}`);
     const resta = rota ? rota.resta || rota.tempo : 0;
     const hora = new Date(Date.now() + resta * 1000).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
-    const atalhos = `<div class="cats">${b('voz', 'mic', 'Voz', 'grande on')}${s.v === 'bicicleta' || s.v === 'patinete' ? b('cat:Eletropostos', 'raio', 'Recarga') : b('cat:Postos', 'posto', 'Postos')}${b('cat:Comida', 'comida', 'Comida')}${b('cat:Estacionar', 'p', 'Estac.')}</div>`;
-    const mais = `<button class="quad x so-externa" data-a="mais" aria-label="Mais">⋯</button>`;
     const sair = `<button class="quad x" data-a="ir:inicio" aria-label="Tela inicial">${i('casa')}</button>`;
-    por('#n-baixo', atalhos + (parada ? `<button class="card op" data-a="semparada">● ${esc(parada.nome)}<span>✕</span></button>` : '') + (rota
-      ? `<div class="card eta"><b>${hora}</b><span>${minutos(resta)} · ${dist(rota.falta || rota.metros)}</span>${mais}<button class="quad x extra" data-a="ir:destinos" aria-label="Parada">＋</button>${rota.aprendida ? '<button class="quad x extra" data-a="ponto" aria-label="Salvar ponto">●</button>' : ''}${sair}<button class="quad" data-a="parar" aria-label="Encerrar">${i('x')}</button></div>`
-      : `<div class="card eta"><button class="para" data-a="${travado() ? 'ir:destinos' : 'digitar'}">${i('ir')}${esc(s.local || (!eu ? 'Procurando local…' : aviso || 'Para onde?'))}</button>${mais}${sair}</div>`));
+    por('#n-baixo', (parada ? `<button class="card op" data-a="semparada">● ${esc(parada.nome)}<span>✕</span></button>` : '') + (rota
+      ? `<div class="card eta"><b>${hora}</b><span>${minutos(resta)} · ${dist(rota.falta || rota.metros)}</span><button class="quad x" data-a="ir:destinos" aria-label="Parada">＋</button>${rota.aprendida ? '<button class="quad x" data-a="ponto" aria-label="Salvar ponto">●</button>' : ''}${sair}<button class="quad" data-a="parar" aria-label="Encerrar">${i('x')}</button></div>`
+      : `<div class="card eta"><button class="para" data-a="${travado() ? 'ir:destinos' : 'digitar'}">${i('ir')}${esc(s.local || (!eu ? 'Procurando local…' : aviso || 'Para onde?'))}</button>${sair}</div>`));
+  }
+  /* acima do limite (com a tolerância dos Ajustes): destaca e, se ligado, apita */
+  let suave = 0, apitou = 0, estourado = false;
+  function vigiar() {
+    const v = velocidade();
+    if (v === null || !limite) { estourado = false; return; }
+    if (v > limite + s.tol) {
+      if (!estourado && s.bipe && Date.now() - apitou > 15000 && N && N.bipe) { apitou = Date.now(); N.bipe(); }
+      estourado = true;
+    } else if (v < limite + s.tol - 2) estourado = false;
+  }
+  /** limites legais (maxspeed do OpenStreetMap) da rota inteira; trecho sem dado fica vazio */
+  async function limitesDaRota(r) {
+    try {
+      const t = await valhalla('trace_attributes', { shape: r.pontos.map(p => ({ lon: p[0], lat: p[1] })), costing: 'auto', shape_match: 'walk_or_snap',
+        filters: { attributes: ['edge.speed_limit', 'edge.begin_shape_index', 'edge.end_shape_index'], action: 'include' } }, true);
+      const l = [];
+      (t.edges || []).forEach(a => { const v = a.speed_limit > 0 && a.speed_limit < 200 ? Math.round(a.speed_limit) : 0; for (let k = a.begin_shape_index; k <= a.end_shape_index; k++) l[k] = v; });
+      r.limites = t.edges ? l : null;
+    } catch (e) { r.limites = null; }
   }
 
   // ---------- guia ----------
@@ -459,6 +659,7 @@ const Nav = (() => {
     let aqui = achar(rota.i - 3, rota.i + 40);
     if (aqui.d > 60) aqui = achar(0, L.length);
     rota.i = aqui.i;
+    if (rota.limites && aqui.d < 40) limite = rota.limites[aqui.i] || 0;
     const andou = rota.acumulado[aqui.i] + aqui.t * ((rota.acumulado[aqui.i + 1] || 0) - rota.acumulado[aqui.i]);
     const total = rota.acumulado[L.length - 1], falta = total - andou;
     if (falta < 35 && aqui.d < 60) { falar('Você chegou'); return encerrar(); }
@@ -481,10 +682,10 @@ const Nav = (() => {
     avisarRadar();
   }
   async function limiteDaVia() {
-    if (!motor() || eu.vel < 8 || Date.now() - consultado < 10000 || (onde && metros([eu.lon, eu.lat], onde) < 80)) return;
+    if ((rota && rota.limites) || eu.vel < 8 || Date.now() - consultado < 10000 || (onde && metros([eu.lon, eu.lat], onde) < 80)) return;
     const antes = onde;
     consultado = Date.now(); onde = [eu.lon, eu.lat];
-    if (!antes || metros(antes, onde) > 500) return;
+    if (!antes || metros(antes, onde) > 500) { limite = 0; return; }
     try {
       const r = await valhalla('trace_attributes', { shape: [antes, onde].map(x => ({ lon: x[0], lat: x[1] })), costing: 'auto', shape_match: 'map_snap', filters: { attributes: ['edge.speed_limit'], action: 'include' } });
       const u = r.edges && r.edges[r.edges.length - 1];
@@ -524,7 +725,7 @@ const Nav = (() => {
     abrir, entender, digitou, telaDestinos, telaRotas, resumo, painel,
     guiando: () => !!rota,
     noMapa: () => noMapa,
-    saiu: () => { noMapa = false; },
+    saiu: () => { noMapa = false; if (ajuste) { ajuste = null; seguindo = true; } },
     limite: () => limite,
     cor: () => { if (mapa && mapa.getLayer('rota')) mapa.setPaintProperty('rota', 'line-color', corRota()); },
     mudouVeiculo: () => { limite = 0; if (rota) refazer(); },
@@ -533,11 +734,12 @@ const Nav = (() => {
       if (g.rumo === undefined || g.vel < 4) g.rumo = eu ? eu.rumo : undefined;
       const primeira = !eu;
       eu = g;
+      suave = g.vel < 2 || Math.abs(g.vel - suave) > 25 ? g.vel : suave * .4 + g.vel * .6;
       if (primeira && mapa) mapa.jumpTo({ center: [g.lon, g.lat], zoom: 16 });
       if (g.idade > 15) return;
       if (rota) guiar();
       else if (noMapa && s.tela === 'nav') { radaresPerto(); avisarRadar(); }
-      registrar(); limiteDaVia(); acompanhar();
+      registrar(); limiteDaVia(); vigiar(); acompanhar();
     },
     agir(c, x) {
       const o = opcoes[sel], l = lugares.find(y => y.id === x);
@@ -547,6 +749,9 @@ const Nav = (() => {
       else if (c === 'recente') { if (recentes[+x]) usar(recentes[+x]); }
       else if (c === 'apagarrecente') { recentes.splice(+x, 1); gravar('meedrive.recentes', recentes); }
       else if (c === 'centralizar') { seguindo = true; acompanhar(); desenha(); }
+      else if (c === 'endereco') buscarEndereco(q);
+      else if (c === 'ajustar' && destino) ajustar(destino);
+      else if (c === 'pino') confirmarPino(x === 'salvar');
       else if (c === 'sug') { if (sugeridos[+x]) usar(sugeridos[+x]); }
       else if (c === 'ed') { editando = x; }
       else if (c === 'aqui' && l) { if (!eu) aviso = 'Esperando o GPS'; else { Object.assign(l, { lat: eu.lat, lon: eu.lon, det: '', var: [] }); salvar(); } editando = null; }

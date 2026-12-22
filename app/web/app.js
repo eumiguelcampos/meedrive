@@ -13,6 +13,7 @@ const motor = () => s.v === 'carro' || s.v === 'moto';
 const guardado = ler('meedrive.ajustes', {});
 const s = {
   tela: 'inicio', v: guardado.v || 'carro', cor: guardado.cor || 'Laranja', voz: guardado.voz !== false, modo: guardado.modo || 'Mais rápida',
+  tol: guardado.tol === undefined ? 5 : guardado.tol, bipe: guardado.bipe !== false,
   apps: Object.assign({ WhatsApp: true, Telegram: true, SMS: true, Strava: true, 'Samsung Health': true }, guardado.apps),
   pref: Object.assign({
     carro: { 'Evitar pedágio': false, 'Evitar balsa': false }, moto: { 'Evitar rodovia': false, 'Evitar terra': true },
@@ -22,7 +23,7 @@ const s = {
   mov: false, pass: false, gps: null, musica: null, acesso: true, atividades: [], chamada: null,
   notif: null, resp: false, rascunho: '', ouvindo: false, versao: N && N.versao ? N.versao() : '', novaVersao: '', consulta: ''
 };
-const salvarAjustes = () => gravar('meedrive.ajustes', { v: s.v, cor: s.cor, voz: s.voz, modo: s.modo, apps: s.apps, pref: s.pref });
+const salvarAjustes = () => gravar('meedrive.ajustes', { v: s.v, cor: s.cor, voz: s.voz, modo: s.modo, tol: s.tol, bipe: s.bipe, apps: s.apps, pref: s.pref });
 const falar = t => { if (s.voz && N) N.falar(t); };
 const travado = () => s.mov && !s.pass;
 
@@ -57,6 +58,8 @@ const T = {
     <div class="veiculos">${VEICULOS.map(v => b('v:' + v, v, nome(v), 'grande ' + (s.v === v ? 'on' : ''))).join('')}</div>
     <div class="sec">${nome(s.v)}</div>${Object.keys(s.pref[s.v]).map(k => `<button class="card op ${s.pref[s.v][k] ? 'on' : ''}" data-a="pref:${k}">${k}<i class="chave"></i></button>`).join('')}
     <div class="sec">Avisos</div><button class="card op ${s.voz ? 'on' : ''}" data-a="falas">Voz<i class="chave"></i></button>
+    <button class="card op ${s.bipe ? 'on' : ''}" data-a="bipe">Apito acima do limite<i class="chave"></i></button>
+    <button class="card op" data-a="tol">Tolerância<span>+${s.tol} km/h</span></button>
     <div class="sec">Cor</div><div class="cores">${Object.keys(CORES).map(n => `<button class="${s.cor === n ? 'on' : ''}" style="background:${CORES[n][0]}" data-a="cor:${n}" aria-label="${n}"></button>`).join('')}</div>
     <div class="sec">Ler notificações</div><button class="card op" data-a="permitir">Acesso<span style="color:${s.acesso ? '#4cd27a' : '#ff6b5e'}">${s.acesso ? 'Liberado' : 'Liberar'}</span></button>
     ${Object.keys(s.apps).map(k => `<button class="card op ${s.apps[k] ? 'on' : ''}" data-a="app:${k}">${k}<i class="chave"></i></button>`).join('')}
@@ -146,7 +149,6 @@ function enviar(texto) {
 
 function agir(a) {
   const p = a.indexOf(':'), c = p < 0 ? a : a.slice(0, p), x = p < 0 ? '' : a.slice(p + 1);
-  if (c !== 'mais') $('#fone').classList.remove('mais');
   if (c === 'ir') { if (x === 'inicio') Nav.saiu(); return ir(x); }
   if (c === 'telefone') {
     if (travado()) falar('Pare para discar, ou use o telefone do carro');
@@ -159,7 +161,8 @@ function agir(a) {
   else if (c === 'app') s.apps[x] = !s.apps[x];
   else if (c === 'falas') s.voz = !s.voz;
   else if (c === 'pass') s.pass = true;
-  else if (c === 'mais') { $('#fone').classList.toggle('mais'); return; }
+  else if (c === 'bipe') s.bipe = !s.bipe;
+  else if (c === 'tol') s.tol = s.tol >= 10 ? 0 : s.tol + 5;
   else if (c === 'midia') { if (N) N.midia(x); setTimeout(tique, 300); }
   else if (c === 'permitir') { if (N) N.permitirNotificacoes(); }
   else if (c === 'voz') return ditar(1);

@@ -192,6 +192,53 @@ public class MainActivity extends Activity {
             }
         }
 
+        /** pedidos aos servidores de locais e endereços, sem o CORS do WebView */
+        @JavascriptInterface
+        public void http(final int id, final String url, final String corpo) {
+            new Thread() {
+                public void run() {
+                    int status = 0;
+                    String texto = "";
+                    try {
+                        java.net.URL u = new java.net.URL(url);
+                        if (!url.startsWith("https://") || !java.util.Arrays.asList("overpass.openstreetmap.fr", "overpass-api.de",
+                                "overpass.private.coffee", "nominatim.openstreetmap.org", "viacep.com.br").contains(u.getHost()))
+                            throw new SecurityException("servidor não previsto: " + u.getHost());
+                        java.net.HttpURLConnection c = (java.net.HttpURLConnection) u.openConnection();
+                        c.setConnectTimeout(8000);
+                        c.setReadTimeout(20000);
+                        c.setRequestProperty("User-Agent", "meeDrive/" + versao() + " (+https://github.com/eumiguelcampos/meedrive)");
+                        if (!corpo.isEmpty()) {
+                            c.setDoOutput(true);
+                            c.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
+                            c.getOutputStream().write(corpo.getBytes("UTF-8"));
+                        }
+                        status = c.getResponseCode();
+                        java.io.InputStream e = status < 400 ? c.getInputStream() : c.getErrorStream();
+                        if (e != null) {
+                            ByteArrayOutputStream o = new ByteArrayOutputStream();
+                            byte[] b = new byte[8192];
+                            for (int n; (n = e.read(b)) > 0; ) o.write(b, 0, n);
+                            texto = o.toString("UTF-8");
+                        }
+                    } catch (Exception e) { Log.w("MEEDRIVE", "http " + url + ": " + e); status = 0; }
+                    Log.i("MEEDRIVE", "http " + status + " " + url);
+                    final String js = "window.httpFim(" + id + "," + status + "," + JSONObject.quote(texto) + ")";
+                    runOnUiThread(new Runnable() {
+                        public void run() { web.evaluateJavascript(js, null); }
+                    });
+                }
+            }.start();
+        }
+
+        /** apito curto de excesso de velocidade */
+        @JavascriptInterface
+        public void bipe() {
+            final android.media.ToneGenerator t = new android.media.ToneGenerator(android.media.AudioManager.STREAM_MUSIC, 90);
+            t.startTone(android.media.ToneGenerator.TONE_PROP_BEEP2, 400);
+            web.postDelayed(new Runnable() { public void run() { t.release(); } }, 900);
+        }
+
         @JavascriptInterface
         public void midia(String acao) {
             MediaController c = tocando();
