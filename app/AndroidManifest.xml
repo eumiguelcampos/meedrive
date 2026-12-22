@@ -16,6 +16,11 @@
         <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>
         <intent><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent>
     </queries>
+    <queries>
+        <package android:name="com.tuya.smart" />
+        <package android:name="com.tuya.smartlife" />
+    </queries>
+
     <application android:label="meeDrive" android:icon="@drawable/icone" android:allowBackup="false" android:hardwareAccelerated="true">
         <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask" android:resizeableActivity="true"
             android:windowSoftInputMode="adjustResize|stateHidden" android:theme="@android:style/Theme.Black.NoTitleBar"

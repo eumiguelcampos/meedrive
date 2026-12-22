@@ -340,6 +340,19 @@ public class MainActivity extends Activity {
             return false;
         }
 
+        /** abre o app da Tuya (ou Smart Life), onde a bateria do patinete aparece */
+        @JavascriptInterface
+        public boolean tuya() {
+            for (String pacote : new String[] { "com.tuya.smart", "com.tuya.smartlife" }) {
+                Intent i = getPackageManager().getLaunchIntentForPackage(pacote);
+                if (i != null) {
+                    startActivity(i);
+                    return true;
+                }
+            }
+            return false;
+        }
+
         /** abre o discador do próprio telefone */
         @JavascriptInterface
         public void telefone() {

@@ -30,7 +30,7 @@ body{padding:0;gap:0;display:block;height:100vh;overflow:hidden;min-height:0;bac
 #nav .manobra{padding:6px 12px}#nav .manobra svg{width:40px;height:40px}#nav .manobra b{font-size:28px}
 #nav .pil{padding:4px 10px}#nav .pil b{font-size:30px}#nav .limite{width:48px;height:48px;font-size:18px}
 /* play/pause do tamanho dos outros controles */
-.ctrl .play{width:64px;height:64px}.ctrl .play svg{width:52px;height:52px}.ctrl button svg{width:48px;height:48px}
+.ctrl .play{width:64px;height:64px;padding:0;display:grid;place-items:center;flex:none}.ctrl .play svg{width:34px;height:34px}.ctrl button svg{width:48px;height:48px}
 .manobra span{display:block}
 .rota span{overflow:hidden}
 .msg{font-size:19px;text-align:center;color:#a7aab1;padding:8px;flex:none}
@@ -48,7 +48,7 @@ body{padding:0;gap:0;display:block;height:100vh;overflow:hidden;min-height:0;bac
 @keyframes gira{to{transform:rotate(360deg)}}
 .so-externa,#fone .so-externa{display:none}
 .h1{display:flex;flex-direction:column;gap:10px;flex:1;min-height:0}
-.bat{padding:8px 16px}.bat b{font-size:34px}
+.bat{padding:8px 16px;width:100%;min-height:64px;text-align:left}
 .previa{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:15px!important}
 .atalhos button span,.cats4 span,.cats span,.veiculos span{white-space:nowrap}
 /* tela estreita: aperta espaço e texto secundário, não os botões */
@@ -71,7 +71,7 @@ body{padding:0;gap:0;display:block;height:100vh;overflow:hidden;min-height:0;bac
  .h1 .topo{height:20px}.h1 .marca{display:none}.h1 .veic{margin:0 auto;font-size:13px}.h1 .veic svg{width:18px;height:18px}
  .h1 .velo{flex:1 0 auto}.velo b{font-size:92px}.velo span{font-size:16px}.velo .limite{width:42px;height:42px;font-size:16px;border-width:5px}
  .h1 .manobra{padding:4px 12px}.h1 .manobra svg{width:34px;height:34px}.h1 .manobra b{font-size:24px}.h1 .manobra span{font-size:14px}
- .bat{padding:2px 12px}.bat b{font-size:26px}.bat small{display:inline;margin-left:8px}
+ .bat{padding:2px 12px;min-height:56px}.bat small{display:inline;margin-left:8px}
  .h1 .musica{display:flex;align-items:center;padding:6px;gap:6px}
  .h1 .musica .faixa{flex:1;min-width:0}.h1 .musica .capa{display:none}
  .h1 .musica .ctrl{margin:0;gap:6px;flex:none}

@@ -9,8 +9,8 @@ falso = """<script>
 window.Mee = {
  estado: () => JSON.stringify({acesso: true, gps: {lat: -23.5614, lon: -46.6559, vel: 0, acc: 8, idade: 1},
    musica: {titulo: 'Estrada do Sol', artista: 'Rafael Lima', fonte: 'Spotify', tocando: true, capa: ''}, mensagens: window.msgs || []}),
- versao: () => '0.1.7', tocandoChamada: () => !!window.toca, falar() {}, midia() {}, ditar: () => true, cancelarDitado() {},
- procurarAtualizacao() {}, sair() {}, bipe() { window.bipes = (window.bipes || 0) + 1; }, telefone() {}, assistente: () => true, permitirNotificacoes() {}, responder: () => true, chamada() { window.toca = false; }
+ versao: () => '0.1.8', tocandoChamada: () => !!window.toca, falar() {}, midia() {}, ditar: () => true, cancelarDitado() {},
+ procurarAtualizacao() {}, sair() {}, tuya() { window.abriuTuya = 1; return true; }, bipe() { window.bipes = (window.bipes || 0) + 1; }, telefone() {}, assistente: () => true, permitirNotificacoes() {}, responder: () => true, chamada() { window.toca = false; }
 };
 </script>
 <script src="app.js"></script>"""

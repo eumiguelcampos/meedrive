@@ -37,8 +37,8 @@ function atividade() {
   return a ? `<div class="card ativ"><div><small>${esc(a.app)} · ${esc(a.titulo)}</small><b style="font-size:22px">${esc(a.texto)}</b></div></div>` : '';
 }
 
-/* a integração com a Tuya ainda não existe: o cartão não inventa número */
-const patinete = () => s.v === 'patinete' ? `<div class="card bat">${i('patinete')}<div>Bateria<small>Sem Tuya</small></div><b>--%</b></div>` : '';
+/* sem integração: a bateria é vista no próprio app Tuya */
+const patinete = () => s.v === 'patinete' ? `<button class="card bat" data-a="tuya">${i('patinete')}<div>Mais opções no app Tuya</div></button>` : '';
 
 const T = {
   inicio: () => `<div class="tela" id="t-home"><div class="h1">
@@ -155,6 +155,7 @@ function agir(a) {
     else if (N) N.telefone();
     return;
   }
+  if (c === 'tuya') { if (!N || !N.tuya()) falar('App Tuya não encontrado'); return; }
   if (c === 'v') { s.v = x; Nav.mudouVeiculo(); }
   else if (c === 'cor') { s.cor = x; Nav.cor(); }
   else if (c === 'pref') s.pref[s.v][x] = !s.pref[s.v][x];
