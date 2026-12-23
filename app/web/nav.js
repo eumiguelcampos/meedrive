@@ -180,6 +180,12 @@ const Nav = (() => {
     marcos = [];
     if (destino && destino.lat && !ajuste) marcos.push(ponto(destino, '#ffffff'));
     if (parada) marcos.push(ponto(parada, corDestaque()));
+    radares.forEach(r => {
+      const el = document.createElement('div');
+      el.className = 'radar-mapa';
+      el.innerHTML = r.limite ? `<b>${r.limite}</b>` : i('radar');
+      marcos.push(new maplibregl.Marker({ element: el }).setLngLat(r.p).addTo(mapa));
+    });
     const v = rota && rota.variacao;
     if (v) (v.paradas || []).forEach(p => marcos.push(ponto(p, '#ffb06a')));
   }
@@ -267,37 +273,50 @@ const Nav = (() => {
     const passo = Math.max(1, Math.ceil(r.pontos.length / 100));
     const linha = r.pontos.filter((x, k) => !(k % passo) || k === r.pontos.length - 1).map(p => p[1].toFixed(5) + ',' + p[0].toFixed(5)).join(',');
     try {
-      const e = await overpass(`[out:json][timeout:25];(node[highway=speed_camera](around:40,${linha});way[highway]["turn:lanes"](around:15,${linha});way[highway]["turn:lanes:forward"](around:15,${linha}););out tags geom;`);
+      const e = await overpass(`[out:json][timeout:25];(node[highway=speed_camera](around:40,${linha});way[highway]["turn:lanes"](around:15,${linha});way[highway]["turn:lanes:forward"](around:15,${linha});way[highway][lanes](around:15,${linha}););out tags geom;`);
       if (rota !== r) return;
       radares = e.filter(x => x.type === 'node').map(x => ({ p: [x.lon, x.lat], limite: parseInt((x.tags || {}).maxspeed, 10) || 0 }));
       pistas = e.filter(x => x.type === 'way' && x.geometry);
+      pintar();
     } catch (erro) { /* sem radares e faixas desta vez */ }
   }
-  /** faixas da via que chega à manobra, no sentido da rota */
+  /** faixas da via que chega à manobra: a direção de cada uma (turn:lanes) ou, se o mapa não tiver, só quantas são */
   function faixasAte(k) {
     const P = rota.pontos;
     if (k < 1) return null;
     let j = k - 1;
     while (j > 0 && rota.acumulado[k] - rota.acumulado[j] < 40) j--;
     const p = P[j], rumo = azimute(P[j], P[Math.min(j + 1, k)]);
+    let quantas = 0, perto = 15;
     for (const w of pistas) {
       const g = w.geometry, t = w.tags;
       for (let n = 1; n < g.length; n++) {
-        const a = [g[n - 1].lon, g[n - 1].lat], b = [g[n].lon, g[n].lat];
-        if (noTrecho(p, a, b).d > 15) continue;
-        const d = difere(azimute(a, b), rumo);
-        const v = d < 40 ? t['turn:lanes:forward'] || t['turn:lanes'] : d > 140 && t.oneway !== 'yes' ? t['turn:lanes:backward'] : null;
-        if (v) return v.split('|');
+        const a = [g[n - 1].lon, g[n - 1].lat], b = [g[n].lon, g[n].lat], longe = noTrecho(p, a, b).d;
+        if (longe > 15) continue;
+        const d = difere(azimute(a, b), rumo), mao = t.oneway === 'yes' || t.highway === 'motorway';
+        const sentido = d < 40 ? 'forward' : d > 140 && !mao ? 'backward' : '';
+        if (!sentido) continue;
+        const v = t['turn:lanes:' + sentido] || (sentido === 'forward' && t['turn:lanes']);
+        if (v) return { setas: v.split('|') };
+        const total = +t['lanes:' + sentido] || (mao ? +t.lanes : Math.floor(t.lanes / 2)) || 0;
+        if (longe <= perto) { perto = longe; quantas = total; }
       }
     }
-    return null;
+    return quantas > 1 && quantas < 7 ? { quantas } : null;
   }
   const GLIFO = { left: '↰', slight_left: '↖', sharp_left: '↰', through: '↑', right: '↱', slight_right: '↗', sharp_right: '↱', reverse: '↶' };
   function faixas(k, tipo) {
     const f = faixasAte(k);
     if (!f) return '';
     const lado = tipo >= 9 && tipo <= 12 || tipo === 18 || tipo === 20 || tipo === 23 ? 'right' : tipo >= 13 && tipo <= 16 || tipo === 19 || tipo === 21 || tipo === 24 ? 'left' : 'through';
-    return '<div class="faixas">' + f.map(x => {
+    if (f.quantas) {
+      // sem a direção de cada faixa no mapa: mostra quantas são e de que lado ficar, sem inventar setas
+      if (lado === 'through') return '';
+      const boa = lado === 'left' ? 0 : f.quantas - 1;
+      return '<div class="faixas guia">' + Array.from({ length: f.quantas }, (x, n) => `<i class="${n === boa ? 'ok' : ''}"></i>`).join('')
+        + `<span>Fique à ${lado === 'left' ? 'esquerda' : 'direita'}</span></div>`;
+    }
+    return '<div class="faixas">' + f.setas.map(x => {
       const d = x.split(';').map(y => y || 'through').map(y => y === 'none' ? 'through' : y);
       const ok = d.find(y => y.indexOf(lado) >= 0);
       return `<b class="${ok ? 'ok' : ''}">${GLIFO[ok || d[0]] || '↑'}</b>`;
@@ -324,6 +343,7 @@ const Nav = (() => {
       if (rota) return;
       radarEm = p;
       radares = e.map(x => ({ p: [x.lon, x.lat], limite: parseInt((x.tags || {}).maxspeed, 10) || 0 }));
+      pintar();
     } catch (erro) { /* tenta de novo depois */ }
   }
   function avisarRadar() {
