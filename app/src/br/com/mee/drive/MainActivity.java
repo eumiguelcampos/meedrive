@@ -41,6 +41,10 @@ public class MainActivity extends Activity {
     private WebView web;
     private TextToSpeech voz;
     private volatile boolean abaixar = true;
+    private volatile float volume = 1f;
+    private volatile boolean vivaVoz, calarEmChamada = true;
+    private final java.util.ArrayDeque<String> naFila = new java.util.ArrayDeque<>();
+    private android.media.MediaPlayer tocadorVoz;
     private android.media.AudioFocusRequest foco;
     private final java.util.concurrent.atomic.AtomicInteger falas = new java.util.concurrent.atomic.AtomicInteger();
     private String capaDe = "", capa = "";
@@ -84,11 +88,12 @@ public class MainActivity extends Activity {
                 foco = new android.media.AudioFocusRequest.Builder(android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK).setAudioAttributes(a).build();
                 voz.setOnUtteranceProgressListener(new android.speech.tts.UtteranceProgressListener() {
                     @Override public void onStart(String id) { }
-                    @Override public void onDone(String id) { soltarAudio(); }
+                    @Override public void onDone(final String id) {
+                        if (!id.startsWith("arq:")) { soltarAudio(); return; }
+                        runOnUiThread(new Runnable() { @Override public void run() { naFila.add(id.substring(4)); tocarFala(); } });
+                    }
                     @Override public void onError(String id) { soltarAudio(); }
                 });
-                voz.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build());
             }
         });
         IntentFilter f = new IntentFilter("br.com.mee.drive.FIM");
@@ -249,6 +254,7 @@ public class MainActivity extends Activity {
         /** apito curto de excesso de velocidade */
         @JavascriptInterface
         public void bipe() {
+            if (calarEmChamada && emChamada()) return;
             final android.media.ToneGenerator t = new android.media.ToneGenerator(android.media.AudioManager.STREAM_MUSIC, 90);
             t.startTone(android.media.ToneGenerator.TONE_PROP_BEEP2, 400);
             web.postDelayed(new Runnable() { public void run() { t.release(); } }, 900);
@@ -267,14 +273,29 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void falar(String texto) {
-            if (voz == null) return;
+            if (voz == null || (calarEmChamada && emChamada())) return;
             if (abaixar && foco != null) ((android.media.AudioManager) getSystemService(AUDIO_SERVICE)).requestAudioFocus(foco);
             falas.incrementAndGet();
-            if (voz.speak(texto, TextToSpeech.QUEUE_ADD, null, "mee") != TextToSpeech.SUCCESS) soltarAudio();
+            android.os.Bundle p = new android.os.Bundle();
+            p.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, volume);
+            int r;
+            if (vivaVoz) {       // grava a fala num arquivo para tocar no alto-falante do celular, mesmo com Bluetooth
+                java.io.File f = new java.io.File(getCacheDir(), "fala" + System.nanoTime() + ".wav");
+                r = voz.synthesizeToFile(texto, p, f, "arq:" + f.getPath());
+            } else r = voz.speak(texto, TextToSpeech.QUEUE_ADD, p, "mee");
+            if (r != TextToSpeech.SUCCESS) soltarAudio();
         }
 
         @JavascriptInterface
         public void abaixarMusica(boolean sim) { abaixar = sim; }
+
+        @JavascriptInterface
+        public void ajustarVoz(double v, boolean viva, boolean cala) { volume = (float) v; vivaVoz = viva; calarEmChamada = cala; }
+
+        @JavascriptInterface
+        public void fechar() {
+            runOnUiThread(new Runnable() { @Override public void run() { finishAndRemoveTask(); } });
+        }
 
         @JavascriptInterface
         public void copiar(final String texto) {
@@ -407,5 +428,38 @@ public class MainActivity extends Activity {
         if (falas.decrementAndGet() > 0) return;
         falas.set(0);
         if (foco != null) ((android.media.AudioManager) getSystemService(AUDIO_SERVICE)).abandonAudioFocusRequest(foco);
+    }
+
+    /** ligação comum ou de aplicativo (WhatsApp etc.) */
+    private boolean emChamada() {
+        int m = ((android.media.AudioManager) getSystemService(AUDIO_SERVICE)).getMode();
+        return m == android.media.AudioManager.MODE_IN_CALL || m == android.media.AudioManager.MODE_IN_COMMUNICATION;
+    }
+
+    /** toca uma fala de cada vez no alto-falante do aparelho */
+    private void tocarFala() {
+        if (tocadorVoz != null || naFila.isEmpty()) return;
+        final java.io.File f = new java.io.File(naFila.poll());
+        tocadorVoz = new android.media.MediaPlayer();
+        final Runnable fim = new Runnable() {
+            @Override public void run() {
+                if (tocadorVoz != null) { tocadorVoz.release(); tocadorVoz = null; }
+                f.delete();
+                soltarAudio();
+                tocarFala();
+            }
+        };
+        try {
+            tocadorVoz.setAudioAttributes(new android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_MEDIA)
+                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH).build());
+            tocadorVoz.setDataSource(f.getPath());
+            tocadorVoz.prepare();
+            for (android.media.AudioDeviceInfo d : ((android.media.AudioManager) getSystemService(AUDIO_SERVICE)).getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS))
+                if (d.getType() == android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER) { tocadorVoz.setPreferredDevice(d); break; }
+            tocadorVoz.setOnCompletionListener(new android.media.MediaPlayer.OnCompletionListener() {
+                @Override public void onCompletion(android.media.MediaPlayer m) { fim.run(); }
+            });
+            tocadorVoz.start();
+        } catch (Exception e) { fim.run(); }
     }
 }

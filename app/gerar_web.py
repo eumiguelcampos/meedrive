@@ -43,6 +43,11 @@ body{padding:0;gap:0;display:block;height:100vh;overflow:hidden;min-height:0;bac
 .pil.alerta{background:#ffab19;color:#111;display:flex;align-items:center;gap:8px;font-size:26px}.pil.alerta span{font-size:17px;font-weight:700;color:#111}
 #nav .escolha{pointer-events:auto;position:fixed;left:0;right:0;bottom:0;max-height:66vh;display:flex;flex-direction:column;gap:8px;padding:10px;background:#0d0e10f2;border-radius:20px 20px 0 0}
 .escolha .par .cta{background:var(--lar);color:var(--sobre);font-weight:700;position:static}
+.tocador{pointer-events:auto;display:flex;align-items:center;gap:8px;padding:6px 8px 6px 14px;margin:0 6px 6px}.tocador div{flex:1;min-width:0}.tocador b,.tocador span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.tocador span{font-size:14px;color:#a7aab1}
+.tocador button{width:56px;height:56px;flex:none;border:0;border-radius:16px;background:#2a2c31;color:#fff;display:grid;place-items:center}.tocador button:first-of-type{background:var(--lar);color:var(--sobre)}.tocador svg{width:28px;height:28px}
+.card.op.escolher .marcar{width:22px;height:22px;border-radius:50%;border:3px solid #6b6f78}.card.op.escolher.on .marcar{border-color:var(--lar);background:var(--lar);box-shadow:inset 0 0 0 4px #1a1b1e}
+#sair{position:absolute;left:50%;bottom:130px;transform:translateX(-50%);z-index:30;background:#f2f2f2;color:#111;padding:12px 20px;border-radius:30px;font-weight:700;white-space:nowrap}
+.card.op.grupo{font-weight:700}.card.op.grupo .seta{display:inline-block;font-style:normal;font-size:24px;transition:transform .15s}.card.op.grupo.aberto{border-color:var(--lar)}.card.op.grupo.aberto .seta{transform:rotate(90deg)}
 .escolha .topo{flex:none}.escolha .lista{overflow-y:auto;min-height:0;display:flex;flex-direction:column;gap:8px}.escolha .par{flex:none;display:flex;gap:8px}.escolha .par>*{flex:1;height:64px;margin:0}
 .alt{display:flex;flex-direction:column;align-items:flex-start;text-align:left;gap:2px;padding:10px 14px;flex:none;width:100%}.alt.on{border:2px solid var(--lar)}
 .alt em{font-style:normal;font-size:13px;font-weight:700;color:var(--lar)}.alt strong{font-size:19px}.alt span{font-size:16px}.alt span b{font-size:28px;margin-right:6px}.alt small{font-size:15px;color:#a7aab1}

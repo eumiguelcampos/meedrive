@@ -12,8 +12,10 @@ const motor = () => s.v === 'carro' || s.v === 'moto';
 
 const guardado = ler('meedrive.ajustes', {});
 const s = {
-  tela: 'inicio', v: guardado.v || 'carro', cor: guardado.cor || 'Laranja', voz: guardado.voz !== false, modo: guardado.trad ? guardado.modo : 'Tradicional',
-  nivel: guardado.nivel || 'Essencial', abaixa: guardado.abaixa !== false, alertas: Object.assign({ Radar: true, 'Redução': true, Curvas: true, Serra: true }, guardado.alertas),
+  tela: 'inicio', v: guardado.v || 'carro', cor: guardado.cor || 'Laranja', modo: guardado.trad ? guardado.modo : 'Tradicional',
+  instr: guardado.instr || (guardado.voz === false ? 'Desativado' : { Completa: 'Normal', 'Só alertas': 'Apenas alertas' }[guardado.nivel] || 'Menos falante'),
+  volume: guardado.volume || 'Alto', viva: !!guardado.viva, cala: guardado.cala !== false, tocador: guardado.tocador !== false, comb: Object.assign({ carro: 'Combustão', moto: 'Combustão' }, guardado.comb),
+  abaixa: guardado.abaixa !== false, alertas: Object.assign({ Radar: true, 'Redução': true, Curvas: true, Serra: true }, guardado.alertas),
   tol: guardado.tol === undefined ? 5 : guardado.tol, bipe: guardado.bipe !== false,
   apps: Object.assign({ WhatsApp: true, Telegram: true, SMS: true, Strava: true, 'Samsung Health': true }, guardado.apps),
   pref: Object.assign({
@@ -24,9 +26,11 @@ const s = {
   mov: false, pass: false, gps: null, musica: null, acesso: true, atividades: [], chamada: null,
   notif: null, resp: false, rascunho: '', ouvindo: false, versao: N && N.versao ? N.versao() : '', novaVersao: '', consulta: ''
 };
-const salvarAjustes = () => gravar('meedrive.ajustes', { v: s.v, cor: s.cor, voz: s.voz, modo: s.modo, trad: true, nivel: s.nivel, abaixa: s.abaixa, alertas: s.alertas, tol: s.tol, bipe: s.bipe, apps: s.apps, pref: s.pref });
+const salvarAjustes = () => gravar('meedrive.ajustes', { v: s.v, cor: s.cor, instr: s.instr, volume: s.volume, viva: s.viva, cala: s.cala, tocador: s.tocador, comb: s.comb, modo: s.modo, trad: true, abaixa: s.abaixa, alertas: s.alertas, tol: s.tol, bipe: s.bipe, apps: s.apps, pref: s.pref });
 /* tipo: 'manobra', 'alerta' ou nada (resposta a um toque da pessoa, sempre falada) */
-const falar = (t, tipo) => { if (s.voz && N && t && !(s.nivel === 'Só alertas' && tipo === 'manobra')) N.falar(t); };
+const falar = (t, tipo) => { if (N && t && !(tipo && s.instr === 'Desativado') && !(tipo === 'manobra' && s.instr === 'Apenas alertas')) N.falar(t); };
+const INSTRUCOES = ['Normal', 'Menos falante', 'Apenas alertas', 'Desativado'], VOLUMES = { Baixo: .35, 'Médio': .65, Alto: 1 };
+const ajustarVoz = () => { if (N && N.ajustarVoz) N.ajustarVoz(VOLUMES[s.volume], s.viva, s.cala); };
 const travado = () => s.mov && !s.pass;
 
 const b = (acao, ic, rot, cls) => `<button class="${cls || 'grande'}" data-a="${acao}">${ic ? i(ic) : ''}${rot ? `<span>${rot}</span>` : ''}</button>`;
@@ -55,6 +59,8 @@ function atualizacao() {
   return s.novaVersao && calmo ? `<button class="card op" data-a="atualizar">Atualizar<span style="color:var(--lar)">${esc(s.novaVersao)}</span></button>` : '';
 }
 
+/* seção dos Ajustes: fechada mostra só o nome; abre uma de cada vez */
+const grupo = (titulo, resumo, dentro) => `<button class="card op grupo ${s.aberta === titulo ? 'aberto' : ''}" data-a="secao:${titulo}">${titulo}<span>${esc(resumo)} <i class="seta">›</i></span></button>${s.aberta === titulo ? dentro : ''}`;
 const T = {
   inicio: () => `<div class="tela" id="t-home"><div class="h1">
     <div class="topo"><span class="marca"><img src="mee.png" alt="mee">Drive</span><span class="veic">${i(s.v)}${nome(s.v)}</span></div>
@@ -70,19 +76,22 @@ const T = {
   destinos: () => Nav.telaDestinos(),
   config: () => travado() ? `<div class="tela">${topo('Ajustes')}<div class="trava">${i('cadeado')}Pare para ajustar</div>${b('pass', '', 'Sou passageiro')}</div>` : `<div class="tela" id="t-config">${topo('Ajustes')}
     <div class="veiculos">${VEICULOS.map(v => b('v:' + v, v, nome(v), 'grande ' + (s.v === v ? 'on' : ''))).join('')}</div>
-    <div class="sec">${nome(s.v)}</div>${Object.keys(s.pref[s.v]).map(k => `<button class="card op ${s.pref[s.v][k] ? 'on' : ''}" data-a="pref:${k}">${k}<i class="chave"></i></button>`).join('')}
-    <div class="sec">Voz</div><button class="card op ${s.voz ? 'on' : ''}" data-a="falas">Voz<i class="chave"></i></button>
-    <button class="card op" data-a="nivel">Quanto fala<span>${s.nivel}</span></button>
-    <button class="card op ${s.abaixa ? 'on' : ''}" data-a="abaixa">Abaixar a música<i class="chave"></i></button>
-    <div class="sec">Rota</div><button class="card op" data-a="trocamodo">Preferência<span>${s.modo}</span></button>
-    <div class="sec">Alertas</div>${Object.keys(s.alertas).map(k => `<button class="card op ${s.alertas[k] ? 'on' : ''}" data-a="alerta:${k}">${k}<i class="chave"></i></button>`).join('')}
+    ${grupo(nome(s.v), s.comb[s.v] || '', (s.comb[s.v] ? `<button class="card op" data-a="comb">Combustível<span>${s.comb[s.v]}</span></button>` : '') + Object.keys(s.pref[s.v]).map(k => `<button class="card op ${s.pref[s.v][k] ? 'on' : ''}" data-a="pref:${k}">${k}<i class="chave"></i></button>`).join(''))}
+    ${grupo('Instruções por voz', s.instr, `${INSTRUCOES.map(n => `<button class="card op escolher ${s.instr === n ? 'on' : ''}" data-a="instr:${n}">${n}<i class="marcar"></i></button>`).join('')}
+    <button class="card op" data-a="volume">Volume das instruções<span>${s.volume}</span></button>
+    <button class="card op ${s.viva ? 'on' : ''}" data-a="viva">Sempre usar o viva-voz<i class="chave"></i></button>
+    <button class="card op ${s.cala ? 'on' : ''}" data-a="cala">Silenciar durante chamadas<i class="chave"></i></button>
+    <button class="card op ${s.abaixa ? 'on' : ''}" data-a="abaixa">Abaixar a música<i class="chave"></i></button>`)}
+    ${grupo('Mapa e rota', s.modo, `<button class="card op" data-a="trocamodo">Preferência<span>${s.modo}</span></button>
+    <button class="card op ${s.tocador ? 'on' : ''}" data-a="tocador">Tocador de música no mapa<i class="chave"></i></button>`)}
+    ${grupo('Alertas', '', `${Object.keys(s.alertas).map(k => `<button class="card op ${s.alertas[k] ? 'on' : ''}" data-a="alerta:${k}">${k}<i class="chave"></i></button>`).join('')}
     <button class="card op ${s.bipe ? 'on' : ''}" data-a="bipe">Apito acima do limite<i class="chave"></i></button>
-    <button class="card op" data-a="tol">Tolerância<span>+${s.tol} km/h</span></button>
-    <div class="sec">Cor</div><div class="cores">${Object.keys(CORES).map(n => `<button class="${s.cor === n ? 'on' : ''}" style="background:${CORES[n][0]}" data-a="cor:${n}" aria-label="${n}"></button>`).join('')}</div>
-    <div class="sec">Ler notificações</div><button class="card op" data-a="permitir">Acesso<span style="color:${s.acesso ? '#4cd27a' : '#ff6b5e'}">${s.acesso ? 'Liberado' : 'Liberar'}</span></button>
-    ${Object.keys(s.apps).map(k => `<button class="card op ${s.apps[k] ? 'on' : ''}" data-a="app:${k}">${k}<i class="chave"></i></button>`).join('')}
+    <button class="card op" data-a="tol">Tolerância<span>+${s.tol} km/h</span></button>`)}
+    ${grupo('Cor', s.cor, `<div class="cores">${Object.keys(CORES).map(n => `<button class="${s.cor === n ? 'on' : ''}" style="background:${CORES[n][0]}" data-a="cor:${n}" aria-label="${n}"></button>`).join('')}</div>`)}
+    ${grupo('Ler notificações', s.acesso ? '' : 'Liberar', `<button class="card op" data-a="permitir">Acesso<span style="color:${s.acesso ? '#4cd27a' : '#ff6b5e'}">${s.acesso ? 'Liberado' : 'Liberar'}</span></button>
+    ${Object.keys(s.apps).map(k => `<button class="card op ${s.apps[k] ? 'on' : ''}" data-a="app:${k}">${k}<i class="chave"></i></button>`).join('')}`)}
     <div class="sec">Versão ${esc(s.versao)}</div>${atualizacao() || `<button class="card op" data-a="procurar">${s.verificando ? '<span><i class="girando"></i>Verificando…</span>' : s.consulta || 'Verificar atualização'}</button>`}
-    <button class="card op" data-a="diagnostico">Copiar diagnóstico da rota</button>
+    <button class="card op" data-a="diagnostico">Copiar registro de erros da rota</button>
     <div class="sobre-mee"><img src="mee.png" alt="mee"></div></div>`
 };
 
@@ -91,7 +100,7 @@ function sobreposta() {
     <div class="dupla"><button class="nao" data-a="chamada:0">${i('x')}Recusar</button><button class="sim" data-a="chamada:1">${i('fone')}Atender</button></div></div>`;
   if (s.ouvindo) return `<div id="voz"><i>${i('mic')}</i>Ouvindo…<button class="grande" data-a="cancelarvoz" style="width:240px">Cancelar</button></div>`;
   const m = s.notif;
-  if (!m) return '';
+  if (!m) return Date.now() < s.saindo ? '<div id="sair">Pressione outra vez para sair</div>' : '';
   return `<div class="card" id="notif"><header><div class="app">${i('msg')}</div><div><b>${esc(m.de)}</b><span>${esc(m.app)}</span>${travado() ? '' : `<span class="previa">${esc(m.texto)}</span>`}</div><button class="redondo" data-a="fechar" aria-label="Fechar">${i('x')}</button></header>
     ${s.rascunho ? `<div class="msg">“${esc(s.rascunho)}”</div><div class="dupla">${b('responder', 'mic', 'Refazer')}${b('enviar', 'ir', 'Enviar', 'grande on')}</div>`
       : `<div class="dupla">${b('ouvir', 'play', 'Ouvir')}${m.responde ? b('resp', 'mic', 'Responder', 'grande on') : ''}</div>`}
@@ -137,7 +146,12 @@ function ir(t) { soltar(); if (s.tela === 'rotas' && t !== 'rotas') Nav.sairDaEs
 window.voltar = () => {
   if (s.ouvindo) return agir('cancelarvoz');
   if (s.notif) { fechar(); return desenha(); }
-  if (s.tela === 'inicio') return N && N.sair();
+  if (s.tela === 'inicio') {
+    if (!N) return;
+    if (Date.now() < s.saindo) return N.fechar();
+    s.saindo = Date.now() + 2500; setTimeout(desenha, 2600);
+    return desenha();
+  }
   if (s.tela === 'nav') { Nav.saiu(); return ir('inicio'); }
   ir(s.tela === 'rotas' ? 'destinos' : s.tela === 'destinos' && Nav.noMapa() ? 'nav' : 'inicio');
 };
@@ -181,10 +195,15 @@ function agir(a) {
   else if (c === 'cor') { s.cor = x; Nav.cor(); }
   else if (c === 'pref') s.pref[s.v][x] = !s.pref[s.v][x];
   else if (c === 'app') s.apps[x] = !s.apps[x];
-  else if (c === 'falas') s.voz = !s.voz;
+  else if (c === 'secao') s.aberta = s.aberta === x ? '' : x;
+  else if (c === 'instr') s.instr = x;
+  else if (c === 'volume') { const n = Object.keys(VOLUMES); s.volume = n[(n.indexOf(s.volume) + 1) % n.length]; ajustarVoz(); falar('Volume ' + s.volume); }
+  else if (c === 'viva') { s.viva = !s.viva; ajustarVoz(); falar('Teste de voz'); }
+  else if (c === 'cala') { s.cala = !s.cala; ajustarVoz(); }
+  else if (c === 'tocador') s.tocador = !s.tocador;
+  else if (c === 'comb') s.comb[s.v] = s.comb[s.v] === 'Combustão' ? 'Elétrico' : 'Combustão';
   else if (c === 'pass') s.pass = true;
   else if (c === 'bipe') s.bipe = !s.bipe;
-  else if (c === 'nivel') s.nivel = ['Essencial', 'Completa', 'Só alertas'][(['Essencial', 'Completa', 'Só alertas'].indexOf(s.nivel) + 1) % 3];
   else if (c === 'abaixa') { s.abaixa = !s.abaixa; if (N && N.abaixarMusica) N.abaixarMusica(s.abaixa); }
   else if (c === 'trocamodo') s.modo = ['Tradicional', 'Mais rápida', 'Mais curta'][(['Tradicional', 'Mais rápida', 'Mais curta'].indexOf(s.modo) + 1) % 3];
   else if (c === 'alerta') s.alertas[x] = !s.alertas[x];
@@ -251,4 +270,4 @@ function tique() {
   Nav.posicao(s.gps);
   desenha();
 }
-window.addEventListener('load', () => { desenha(); setInterval(tique, 1000); if (N) N.procurarAtualizacao(false); if (N && N.abaixarMusica) N.abaixarMusica(s.abaixa); });
+window.addEventListener('load', () => { desenha(); setInterval(tique, 1000); if (N) N.procurarAtualizacao(false); if (N && N.abaixarMusica) N.abaixarMusica(s.abaixa); ajustarVoz(); });

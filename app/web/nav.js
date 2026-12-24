@@ -964,7 +964,7 @@ const Nav = (() => {
   }
   const telaDestinos = () => `<div class="tela">
     <div class="busca"><button class="redondo" data-a="voltarnav" aria-label="Voltar">${i('volta')}</button>${travado() ? '<button class="card op" data-a="digitar" style="flex:1;min-width:0">Digitar (passageiro)</button>' : `<input id="q" placeholder="Para onde?" autocomplete="off" enterkeyhint="search" value="${esc(q)}">`}<button class="mic" data-a="voz" aria-label="Falar destino">${i('mic')}</button></div>
-    <div class="cats4" ${q ? 'hidden' : ''}>${Object.keys(CATS).map(c => b('cat:' + c, CATS[c][0], c, 'grande ' + (categoria === c ? 'on' : ''))).join('')}</div>
+    <div class="cats4" ${q ? 'hidden' : ''}>${Object.keys(CATS).filter(c => c !== ((s.comb[s.v] || (s.v === 'patinete' ? 'Elétrico' : '')) === 'Elétrico' ? 'Postos' : s.comb[s.v] ? 'Eletropostos' : '')).map(c => b('cat:' + c, CATS[c][0], c, 'grande ' + (categoria === c ? 'on' : ''))).join('')}</div>
     <div class="lista" id="sug">${lista()}</div>
     ${travado() || q || categoria || rota ? '' : `<button class="card op" data-a="opcoes">Opções de rota<span>${s.modo}</span></button>`}
     ${opc && !travado() ? `<div class="opc">${['Tradicional', 'Mais rápida', 'Mais curta'].map(m => `<button class="${s.modo === m ? 'on' : ''}" data-a="modo:${m}">${m}</button>`).join('')}</div>` : ''}
@@ -1002,9 +1002,10 @@ const Nav = (() => {
       : rota.prox ? `<div class="card manobra col"><div>${flecha(rota.prox.type)}<div><b>${dist(rota.ate)}</b><span>${esc(rota.prox.rua)}</span></div></div>${motor() && rota.ate < 500 ? faixas(rota.prox.indice, rota.prox.type) : ''}</div>` : '');
     const radar = s.alertas.Radar ? radarAFrente() : null, v = velocidade(), al = radar ? null : alertaAtual();
     por('#n-lado', `<div class="card pil velocimetro ${v !== null && limite && v > limite + s.tol ? 'acima' : ''}"><i class="placa">${limite || '—'}</i><div><b>${v === null ? '--' : v}</b>${v === null ? 'sem GPS' : 'km/h'}</div></div>${radar ? `<div class="card pil radar">${CAMERA}<span>Radar${radar.r.limite ? ' ' + radar.r.limite : ''}<br>${dist(radar.d)}</span></div>` : ''}${al ? `<div class="card pil alerta">⚠<span>${al.texto}${al.m > rota.andou + 30 ? '<br>' + dist(al.m - rota.andou) : ''}</span></div>` : ''}${semGps ? '<div class="card pil alerta">⚠<span>Sem GPS<br>posição estimada</span></div>' : ''}<button class="card redondinho" data-a="voz" aria-label="Comando de voz">${i('mic')}</button>${s.upd && s.upd.fase === 'baixando' ? `<div class="card pil baixa">⬇ ${s.upd.total ? Math.floor(s.upd.baixado * 100 / s.upd.total) + '%' : '…'}</div>` : ''}${seguindo ? '' : `<button class="card redondinho" data-a="centralizar" aria-label="Centralizar">${MIRA}</button>`}`);
+    const toca = s.tocador && s.musica ? `<div class="card tocador"><div><b>${esc(s.musica.titulo)}</b><span>${esc(s.musica.artista || s.musica.fonte || '')}</span></div><button data-a="midia:toca" aria-label="Tocar ou pausar">${i(s.musica.tocando ? 'pausa' : 'play')}</button><button data-a="midia:prox" aria-label="Próxima">${i('prox')}</button></div>` : '';
     const resta = rota ? rota.resta || rota.tempo : 0, parado = rota && (rota.desvio || rota.naFalha);
     const sair = `<button class="quad x" data-a="ir:inicio" aria-label="Tela inicial">${i('casa')}</button>`;
-    por('#n-baixo', (parada ? `<button class="card op" data-a="semparada">● ${esc(parada.nome)}<span>✕</span></button>` : '') + (rota
+    por('#n-baixo', toca + (parada ? `<button class="card op" data-a="semparada">● ${esc(parada.nome)}<span>✕</span></button>` : '') + (rota
       ? `<div class="card eta"><b>${parado ? '--:--' : hora(resta)}</b><span>${parado ? '' : minutos(resta) + ' · ' + dist(rota.falta || rota.metros)}</span><button class="quad x" data-a="ir:destinos" aria-label="Parada">＋</button>${rota.aprendida ? '<button class="quad x" data-a="ponto" aria-label="Salvar ponto">●</button>' : ''}${sair}<button class="quad" data-a="parar" aria-label="Encerrar">${i('x')}</button></div>`
       : `<div class="card eta"><button class="para" data-a="${travado() ? 'ir:destinos' : 'digitar'}">${i('ir')}${esc(s.local || (!eu ? 'Procurando local…' : aviso || 'Para onde?'))}</button>${sair}</div>`));
   }
@@ -1060,7 +1061,7 @@ const Nav = (() => {
     rota.ate = Math.max(0, rota.acumulado[m.begin_shape_index] - andou);
     rota.prox = { type: m.type, indice: m.begin_shape_index, rua: (m.street_names || [])[0] || m.instruction };
     const cedo = motor() ? 350 : s.v === 'a pé' ? 60 : 150, perto = motor() ? 60 : 25;
-    const frase = s.nivel === 'Completa' ? m.verbal_pre_transition_instruction || m.instruction : CURTA[m.type];
+    const frase = s.instr === 'Normal' ? m.verbal_pre_transition_instruction || m.instruction : CURTA[m.type];
     if (frase) {
       if (rota.ate < perto && !rota.ditas['p' + k]) { rota.ditas['p' + k] = rota.ditas['c' + k] = true; falar(frase, 'manobra'); }
       else if (rota.ate < cedo && !rota.ditas['c' + k]) { rota.ditas['c' + k] = true; falar('Em ' + dist(rota.ate).replace(' m', ' metros') + ', ' + frase, 'manobra'); }
