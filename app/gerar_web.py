@@ -64,6 +64,12 @@ body{padding:0;gap:0;display:block;height:100vh;overflow:hidden;min-height:0;bac
 .card.op.grupo{font-weight:700}.card.op.grupo .seta{display:inline-block;font-style:normal;font-size:24px;transition:transform .15s}.card.op.grupo.aberto{border-color:var(--lar)}.card.op.grupo.aberto .seta{transform:rotate(90deg)}
 .dentro{display:flex;flex-direction:column;gap:8px;flex:none}
 .trio{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;flex:none}.trio button{height:64px;border:2px solid transparent;border-radius:18px;background:#1a1b1e;color:#fff;font:700 16px inherit;font-family:inherit}.trio button.on{background:var(--lar);color:var(--sobre)}
+.pedagio-mapa{width:28px;height:28px;border-radius:8px;border:2px solid #111;background:#ffd23f;color:#111;font:800 12px sans-serif;font-style:normal;display:grid;place-items:center;padding:0;flex:none;z-index:2}.pedagio-mapa.ff{background:#8d6bff;color:#fff}.pedagio-mapa svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:2.4}
+.posto p{margin:0;text-align:left}.posto p strong{font-size:28px;margin-right:8px}.posto p small{color:#a7aab1}
+.rotulo{border:2px solid #555b66;border-radius:12px;background:#1a1b1e;color:#fff;padding:5px 9px;font:700 13px sans-serif;white-space:nowrap;z-index:3}.rotulo.on{background:var(--lar);border-color:#fff;color:var(--sobre);z-index:4}
+.evitar{pointer-events:auto;position:fixed;top:10px;right:10px;display:flex;flex-direction:column;gap:6px;align-items:stretch}.evitar button{height:48px;padding:0 18px;border:2px solid #555b66;border-radius:14px;background:#1a1b1e;color:#fff;font:700 16px sans-serif}.evitar button.on{border-color:var(--lar);color:var(--lar)}
+.alt .t{display:flex;align-items:center;gap:8px;width:100%}.alt .t b{font-size:28px;margin:0}.alt .t u{text-decoration:none;font-size:13px;font-weight:700;background:#2a2c31;border-radius:8px;padding:3px 8px}.alt .t s{text-decoration:none;margin-left:auto;font-size:17px}.alt strong{font-weight:600;font-size:16px!important}.alt.vazio{min-height:86px;align-items:center;justify-content:center}
+.longe .placa-mapa{display:none}
 .escolha .topo{flex:none}.escolha .lista{overflow-y:auto;min-height:0;display:flex;flex-direction:column;gap:8px}.escolha .par{flex:none;display:flex;gap:8px}.escolha .par>*{flex:1;height:64px;margin:0}
 .alt{display:flex;flex-direction:column;align-items:flex-start;text-align:left;gap:2px;padding:10px 14px;flex:none;width:100%}.alt.on{border:2px solid var(--lar)}
 .alt em{font-style:normal;font-size:13px;font-weight:700;color:var(--lar)}.alt strong{font-size:19px}.alt span{font-size:16px}.alt span b{font-size:28px;margin-right:6px}.alt small{font-size:15px;color:#a7aab1}
@@ -141,6 +147,7 @@ body{padding:0;gap:0;display:block;height:100vh;overflow:hidden;min-height:0;bac
  #nav .manobra{margin:2px 6px 0;padding:2px 10px}#nav .manobra svg{width:38px;height:38px}#nav .manobra b{font-size:30px}#nav .manobra span{font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
  #nav .faixas{margin-top:2px;padding-top:2px}#nav .faixas i{width:42px;height:42px}#nav .faixas i svg{width:32px;height:32px}
  #nav .escolha{max-height:100%;top:0;border-radius:0}.escolha .topo{height:44px}
+ .escolha .lista{flex:1;overflow-y:auto}.escolha .par>*{height:52px}.escolha .topo button{width:44px;height:44px}.alt{padding:6px 12px}.alt .t{white-space:nowrap}.alt .t b{font-size:24px}.alt .t u{font-size:11px;padding:2px 6px}.alt .t s{font-size:14px}.alt strong{font-size:13px!important}.alt small{font-size:12px}
  #nav .lado{margin-top:6px;gap:4px}#nav .pil{padding:2px 8px}#nav .pil b{font-size:24px}#nav .limite{width:40px;height:40px;font-size:15px}
  #nav .redondinho{width:46px;height:46px}
  #nav .velocimetro{padding:3px 8px}#nav .velocimetro b{font-size:38px}#nav .placa{width:56px;height:56px;border-width:6px;font-size:22px}
@@ -159,4 +166,4 @@ corpo = '''<div id="fone"><main id="tela"><div id="conteudo"></div>
 <div id="sobre-tela"></div></main></div>'''
 open('web/index.html', 'w', encoding='utf-8', newline='\n').write(
     '<!doctype html>\n<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">\n<style>'
-    + css + extra + '</style></head><body>\n' + corpo + '\n<script>\n' + icones + '</script>\n<script src="config.js"></script>\n<script src="postos.js"></script>\n<script src="app.js"></script>\n<script src="nav.js"></script>\n</body></html>\n')
+    + css + extra + '</style></head><body>\n' + corpo + '\n<script>\n' + icones + '</script>\n<script src="config.js"></script>\n<script src="postos.js"></script>\n<script src="pedagio.js"></script>\n<script src="pedagios.js"></script>\n<script src="app.js"></script>\n<script src="nav.js"></script>\n</body></html>\n')

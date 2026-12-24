@@ -24,5 +24,7 @@ js = (web / 'app.js').read_text(encoding='utf-8').replace('src="mee.png"', 'src=
 shutil.copy(web / 'nav.js', aqui / 'nav.js')
 shutil.copy(web / 'config.js', aqui / 'config.js')
 shutil.copy(web / 'postos.js', aqui / 'postos.js')
+shutil.copy(web / 'pedagio.js', aqui / 'pedagio.js')
+shutil.copy(web / 'pedagios.js', aqui / 'pedagios.js')
 shutil.copytree(web / 'postos', aqui / 'postos', dirs_exist_ok=True)
 shutil.copytree(web / 'lib', aqui / 'lib', dirs_exist_ok=True)

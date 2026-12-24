@@ -19,8 +19,8 @@ const Nav = (() => {
   function custo() {
     const p = s.pref[s.v], o = {};
     let costing = 'auto';
-    if (s.v === 'carro') { if (p['Evitar pedágio']) o.use_tolls = 0; if (p['Evitar balsa']) o.use_ferry = 0; }
-    if (s.v === 'moto') { costing = 'motorcycle'; if (p['Evitar rodovia']) o.use_highways = 0; if (p['Evitar terra']) o.use_trails = 0; }
+    if (s.v === 'moto') { costing = 'motorcycle'; if (p['Evitar terra']) o.use_trails = 0; }
+    if (motor()) { if (p['Evitar pedágio']) o.use_tolls = 0; if (p['Evitar balsa']) o.use_ferry = 0; if (p['Evitar rodovia']) o.use_highways = 0; }
     // tradicional: via principal, sem atalho por rua local, serviço ou rua de convivência
     if (motor() && s.modo === 'Tradicional') { if (o.use_highways === undefined) o.use_highways = 1; Object.assign(o, { maneuver_penalty: 40, service_penalty: 120, use_living_streets: 0 }); }
     if (motor() && s.modo === 'Mais curta') o.shortest = true;
@@ -32,7 +32,14 @@ const Nav = (() => {
       if (s.modo === 'Mais curta') o.shortest = true;
     }
     if (s.v === 'a pé') { costing = 'pedestrian'; if (p['Evitar escada']) o.step_penalty = 600; if (p.Atalhos) o.walkway_factor = .8; }
-    return { costing, costing_options: { [costing]: o }, directions_options: { language: 'pt-BR', units: 'kilometers' } };
+    const pedido = { costing, costing_options: { [costing]: o }, directions_options: { language: 'pt-BR', units: 'kilometers' } };
+    // "evitar" no servidor é só preferência: as praças conhecidas da região são bloqueadas no próprio pedido
+    if (motor() && p['Evitar pedágio'] && eu && destino) {
+      const x = [eu.lon, destino.lon].sort((a, b) => a - b), y = [eu.lat, destino.lat].sort((a, b) => a - b);
+      const bloquear = listaPracas().filter(q => q.p[0] > x[0] - .15 && q.p[0] < x[1] + .15 && q.p[1] > y[0] - .15 && q.p[1] < y[1] + .15).slice(0, 45);
+      if (bloquear.length) pedido.exclude_locations = bloquear.map(q => ({ lon: q.p[0], lat: q.p[1], radius: 60 }));
+    }
+    return pedido;
   }
 
   // ---------- contas ----------
@@ -56,8 +63,8 @@ const Nav = (() => {
     while (k < t.length) { lat += num(); lon += num(); pontos.push([lon / 1e6, lat / 1e6]); }
     return pontos;
   }
-  async function valhalla(acao, pedido, corpo) {
-    const c = window.AbortController ? new AbortController() : null, prazo = c && setTimeout(() => c.abort(), 15000), o = c ? { signal: c.signal } : {};
+  async function valhalla(acao, pedido, corpo, sinal) {
+    const c = sinal || (window.AbortController ? new AbortController() : null), prazo = c && setTimeout(() => c.abort(), sinal ? 6000 : 15000), o = c ? { signal: c.signal } : {};
     try {
       const r = await (corpo ? fetch(ROTAS + acao, Object.assign(o, { method: 'POST', body: JSON.stringify(pedido) })) : fetch(ROTAS + acao + '?json=' + encodeURIComponent(JSON.stringify(pedido)), o));
       return await r.json();
@@ -110,7 +117,7 @@ const Nav = (() => {
     let fora = [];
     for (let k = 0; !meio && lista.length && lista.length < 3 && k < 2; k++) {
       fora = fora.concat(bloqueio(lista[Math.min(k, lista.length - 1)])).slice(0, 40);
-      try { juntar(await valhalla('route', Object.assign({ exclude_locations: fora }, base))); } catch (e) { break; }
+      try { juntar(await valhalla('route', Object.assign({}, base, { exclude_locations: (base.exclude_locations || []).concat(fora).slice(0, 49) }))); } catch (e) { break; }
     }
     if (s.v === 'patinete' && lista.length) {
       try {
@@ -159,20 +166,39 @@ const Nav = (() => {
   const conversoes = o => o.manobras.filter(m => m.type >= 9 && m.type <= 16).length;
   /** a recomendada vem primeiro: tradicional pesa rua local e conversões, não só o relógio */
   async function classificar(lista) {
-    await Promise.all(lista.filter(o => !o.aprendida).map(analisar));
+    await Promise.all(lista.filter(o => !o.aprendida && !o.vias).map(analisar));
     const nota = o => o.tempo + (s.modo === 'Tradicional' && o.classes ? o.classes.local * 150 + conversoes(o) * 15 + (1 - o.classes.principal / (o.classes.total || 1)) * o.tempo * .5 : 0);
     if (s.modo === 'Mais curta') lista.sort((a, b) => a.metros - b.metros);
     else lista.sort((a, b) => nota(a) - nota(b));
+    // evitando pedágio, a rota sem cobrança vem primeiro, desde que não seja por rua local
+    if (motor() && s.pref[s.v]['Evitar pedágio']) {
+      const local = o => o.classes ? o.classes.local : 0, teto = Math.min.apply(null, lista.map(local)) + 1.5;
+      const livre = o => !(o.pedagios || []).length && local(o) <= teto ? 0 : 1;
+      lista.sort((a, b) => livre(a) - livre(b));
+    }
     const r = lista[0];
     if (!r || lista.length < 2) return lista;
     const outras = lista.slice(1), parte = o => o.classes ? o.classes.principal / (o.classes.total || 1) : 0;
     const evitada = [].concat.apply([], outras.map(o => o.vias || [])).find(v => r.vias && r.vias.indexOf(v) < 0 && /brasil/i.test(v));
     r.motivo = s.modo === 'Mais curta' ? 'menor distância' : evitada ? 'evita a ' + curto(evitada)
       : outras.every(o => parte(r) >= parte(o)) && r.classes ? 'mais tradicional' : outras.every(o => conversoes(r) <= conversoes(o)) ? 'menos conversões' : 'melhor equilíbrio';
+    const cr = Pedagio.custo(r.pedagios || [], s.v);
+    const caro = Math.max.apply(null, outras.map(o => { const c = Pedagio.custo(o.pedagios || [], s.v); return c.sem ? 0 : c.soma; }));
+    if (motor() && !cr.sem && caro - cr.soma >= 3) r.motivo += ' · economiza ' + Pedagio.dinheiro(caro - cr.soma);
+    outras.forEach(o => { if (o.classes && r.classes && o.tempo < r.tempo - 120 && o.classes.local > r.classes.local + .5) o.atalho = true; });
     return lista;
   }
   const partida = () => { const de = { lat: eu.lat, lon: eu.lon }; if (eu.rumo !== undefined && eu.vel > 8) de.heading = Math.round(eu.rumo); return de; };
 
+  /* de onde a rota nova deve sair: onde a pessoa vai estar quando a resposta chegar */
+  function partidaPrevista() {
+    const de = partida();
+    if (eu.rumo !== undefined && eu.vel > 8) {
+      const d = eu.vel / 3.6 * Math.min(latencia, 2500) / 1000, r = eu.rumo * Math.PI / 180;
+      de.lat += Math.cos(r) * d / 111195; de.lon += Math.sin(r) * d / (111195 * Math.cos(de.lat * Math.PI / 180));
+    }
+    return de;
+  }
   // ---------- mapa ----------
   const corDestaque = () => CORES[s.cor][0];
   const corRota = () => ['match', ['get', 'tipo'], 'sel', corDestaque(), 'feita', '#a9adb6', '#777c85'];
@@ -300,11 +326,25 @@ const Nav = (() => {
         antes = v;
       });
     }
+    if (!rota && s.tela === 'rotas') opcoes.forEach((o, k) => {
+      // o rótulo vai no trecho em que a rota mais se afasta das outras
+      const passo = Math.max(1, o.pontos.length / 30 | 0), outras = opcoes.filter(x => x !== o).map(x => x.pontos.filter((p, n) => !(n % Math.max(1, x.pontos.length / 60 | 0))));
+      let melhor = o.pontos[o.pontos.length / 2 | 0], longe = -1;
+      for (let n = o.pontos.length * .2 | 0; n < o.pontos.length * .8; n += passo) {
+        const d = Math.min.apply(null, outras.map(l => Math.min.apply(null, l.map(p => metros(p, o.pontos[n])))).concat(1e9));
+        if (d > longe) { longe = d; melhor = o.pontos[n]; }
+      }
+      const c = Pedagio.custo(o.pedagios || [], s.v), el = document.createElement('button');
+      el.className = 'rotulo' + (k === sel ? ' on' : '');
+      el.textContent = minutos(o.tempo) + (motor() && c.n && c.soma ? ' · ' + (c.sem ? '' : '~') + Pedagio.dinheiro(c.soma) + (c.sem ? '+' : '') : '');
+      el.addEventListener('click', e => { e.stopPropagation(); agir('sel:' + k); });
+      marcos.push(new maplibregl.Marker({ element: el }).setLngLat(melhor).addTo(mapa));
+    });
     const v = rota && rota.variacao;
     if (v) (v.paradas || []).forEach(p => marcos.push(ponto(p, '#ffb06a')));
   }
   function enquadrar() {
-    if (!mapa || !opcoes.length) return;
+    if (!mapa || !opcoes.length || rota || s.tela !== 'rotas') return;
     const b = new maplibregl.LngLatBounds();
     opcoes.forEach(o => o.pontos.forEach(p => b.extend(p)));
     const h = window.innerHeight;
@@ -328,12 +368,13 @@ const Nav = (() => {
   }
   /** uma vez por mês, baixa da ANP o estado onde a pessoa está; o mapa consulta só a cópia local */
   async function sincronizarPostos() {
-    if (!s.postos || !eu || Date.now() - sincronizado < 6 * 3600000) return;
+    if ((!s.postos && !s.pedagios) || !eu || rota || Date.now() - sincronizado < 6 * 3600000) return;
     sincronizado = Date.now();
     try {
       const r = await (await fetch(`https://photon.komoot.io/reverse?lat=${eu.lat.toFixed(2)}&lon=${eu.lon.toFixed(2)}`)).json();
       const uf = UFS[((r.features[0] || {}).properties || {}).state];
       if (!uf) return;
+      if (!rota) sincronizarPedagios(uf);
       const atual = bases[uf] || (embutida.uf === uf ? embutida : null);
       if (atual && Date.now() - Date.parse(atual.data) < 30 * 86400000) return;
       // posição já conferida no OpenStreetMap vale mais que a da ANP
@@ -392,29 +433,150 @@ const Nav = (() => {
       <div>${rota ? '<button data-a="irposto:parada">Parar aqui</button>' : ''}<button class="ir" data-a="irposto:destino">${rota ? 'Novo destino' : 'Traçar rota'}</button></div></div>`;
   }
 
+  // ---------- pedágios (base guardada no aparelho; nada de rede na hora da conta) ----------
+  const baseEmbutida = window.PEDAGIOS_BASE || { uf: '', data: '2000-01-01', pracas: [] };
+  let basesPed = ler('meedrive.pedagios', {}), pracas = null, perto = null, selosPed = {}, praca = null, syncPed = 0, avisoFF = null;
+  function listaPracas() {
+    if (!pracas) {
+      const b = Object.assign({}, basesPed);
+      if (baseEmbutida.uf && !(b[baseEmbutida.uf] && b[baseEmbutida.uf].data > baseEmbutida.data)) b[baseEmbutida.uf] = baseEmbutida;
+      pracas = [].concat.apply([], Object.keys(b).map(uf => b[uf].pracas));
+      perto = Pedagio.indice(pracas);
+    }
+    return pracas;
+  }
+  const pedagiosDa = pontos => { if (!motor()) return []; listaPracas(); return Pedagio.naRota(perto, pontos); };
+  function textoPedagio(o) {
+    if (!motor()) return '';
+    const c = Pedagio.custo(o.pedagios || [], s.v);
+    if (!c.n) return o.pedagio ? 'Pedágio sem tarifa' : 'Sem pedágio';
+    const n = c.n > 1 ? c.n + ' pedágios · ' : 'Pedágio ';
+    if (c.sem === c.n) return n + 'sem tarifa';
+    return n + (c.sem ? Pedagio.dinheiro(c.soma) + ' + ' + c.sem + ' sem tarifa' : c.soma ? '~' + Pedagio.dinheiro(c.soma) : 'isento');
+  }
+  const precoPraca = x => { const v = Pedagio.valor(x, s.v); return v === null ? 'sem tarifa' : v ? Pedagio.dinheiro(v) : 'isento'; };
+  async function sincronizarPedagios(uf) {
+    const atual = basesPed[uf] || (baseEmbutida.uf === uf ? baseEmbutida : null);
+    if (atual && Date.now() - Date.parse(atual.data) < 30 * 86400000) return;
+    try {
+      const e = await overpass(`[out:json][timeout:60];area["ISO3166-2"="BR-${uf}"]->.a;(node["barrier"="toll_booth"](area.a);node["highway"="toll_gantry"](area.a););out meta;way(bn)["highway"];out body geom;`);
+      const novas = Pedagio.converter(e);
+      if (novas.length < (atual ? atual.pracas.length / 2 : 1)) return;
+      listaPracas().filter(x => x.fonte === 'ANTT').forEach(o => {          // o preço oficial continua valendo
+        const n = novas.find(y => Pedagio.metros(o.p, y.p) < 100);
+        if (n) Object.assign(n, { tarifa: o.tarifa, fonte: o.fonte, data: o.data, nome: o.nome });
+      });
+      basesPed[uf] = { uf, data: new Date().toISOString().slice(0, 10), pracas: novas };
+      pracas = null; gravar('meedrive.pedagios', basesPed);
+    } catch (e) { /* segue com a cópia que tem */ }
+  }
+  const CANCELA = '<svg viewBox="0 0 24 24"><path d="M4 21V4h16v17M4 9h16M9 9v4M15 9v4"/></svg>';
+  function atualizarPedagios() {
+    if (!mapa || !window.maplibregl) return;
+    const quero = {};
+    if (s.pedagios && motor() && !ajuste && (s.tela === 'nav' || s.tela === 'rotas') && mapa.getZoom() >= 12) {
+      const b = mapa.getBounds(), ocupado = [];
+      listaPracas().forEach((x, k) => {
+        if (!b.contains(x.p) || Object.keys(quero).length >= 10) return;
+        const q = mapa.project(x.p);
+        if (ocupado.some(o => Math.hypot(o.x - q.x, o.y - q.y) < 36)) return;
+        ocupado.push(q); quero[k + ':' + x.p] = x;
+      });
+    }
+    Object.keys(selosPed).forEach(k => { if (!quero[k]) { selosPed[k].remove(); delete selosPed[k]; } });
+    Object.keys(quero).forEach(k => {
+      if (selosPed[k]) return;
+      const x = quero[k], el = document.createElement('button');
+      el.className = 'pedagio-mapa' + (x.ff ? ' ff' : ''); el.setAttribute('aria-label', x.ff ? 'Free flow' : 'Pedágio'); el.innerHTML = x.ff ? CANCELA : 'R$';
+      el.addEventListener('click', e => { e.stopPropagation(); praca = x; posto = null; s.player = false; desenha(); });
+      selosPed[k] = new maplibregl.Marker({ element: el }).setLngLat(x.p).addTo(mapa);
+    });
+    if (praca && !s.pedagios) praca = null;
+  }
+  function cartaoPraca() {
+    if (!praca) return '';
+    const d = praca.data ? praca.data.split('-').reverse().join('/') : 'sem data';
+    return `<div class="card posto"><header><i class="pedagio-mapa ${praca.ff ? 'ff' : ''}">${praca.ff ? CANCELA : 'R$'}</i><div><b>${esc(praca.nome)}</b><span>${esc([praca.via, praca.ff ? 'free flow' : ''].filter(Boolean).join(' · '))}</span></div><button data-a="fecharposto" aria-label="Fechar">${i('x')}</button></header>
+      <p><strong>${precoPraca(praca)}</strong> <small>${praca.fonte} · ${d}</small></p></div>`;
+  }
+  /* free flow: guarda a passagem com o prazo de pagamento (30 dias) */
+  function passouFreeFlow(x) {
+    const lista = ler('meedrive.freeflow', []), agora = Date.now();
+    if (lista.some(y => y.nome === x.nome && agora - y.quando < 3600000)) return;
+    const prazo = new Date(agora + 30 * 86400000).toLocaleDateString('pt-BR').slice(0, 5);
+    gravar('meedrive.freeflow', lista.concat({ nome: x.nome, valor: precoPraca(x), quando: agora, prazo }).slice(-30));
+    avisoFF = { texto: 'Free flow registrado<br>pague até ' + prazo, ate: agora + 20000 };
+  }
+  const freeflow = () => ler('meedrive.freeflow', []).filter(y => Date.now() - y.quando < 30 * 86400000).reverse()
+    .map(y => `<div class="card op">${esc(y.nome)}<span>${esc(y.valor)} · até ${y.prazo}</span></div>`).join('');
+  /** sem rota: praça à frente no sentido em que a pessoa vai */
+  function pedagioLivre() {
+    if (rota || !motor() || !eu || eu.rumo === undefined) return null;
+    listaPracas();
+    let melhor = null;
+    perto([eu.lon, eu.lat], x => {
+      const d = Pedagio.metros([eu.lon, eu.lat], x.p);
+      if (x.rumo !== null && Pedagio.difere(eu.rumo, x.rumo) > 45) return;
+      if (x.ff && d < 40) passouFreeFlow(x);
+      if (d < 1000 && d > 40 && Pedagio.difere(eu.rumo, Pedagio.azimute([eu.lon, eu.lat], x.p)) < 30 && (!melhor || d < melhor.d)) melhor = { d, x };
+    });
+    if (!melhor) return null;
+    const x = melhor.x, texto = (x.ff ? 'Free flow' : 'Pedágio') + ' · ' + precoPraca(x);
+    if (!x.dito && s.alertas['Pedágio por voz']) { x.dito = true; falar(texto.replace(' ·', ','), 'alerta'); setTimeout(() => { x.dito = false; }, 600000); }
+    return s.alertas['Pedágio'] ? { texto, falta: melhor.d } : null;
+  }
+
   // ---------- escolher destino ----------
+  let carregando = false, tocou = false, evitando = false, temposTela = null;
   async function abrirDestino(d) {
     lembrar(d);
     destino = d; rota = null; parada = null; opcoes = []; sel = 0; categoria = null; q = ''; sugeridos = [];
-    const pedido = ++pedidoRota;
-    if (!eu) { aviso = 'Esperando o GPS'; return ir('rotas'); }
-    aviso = 'Calculando…'; ir('rotas');
+    const pedido = ++pedidoRota, t0 = Date.now(), vale = () => pedido === pedidoRota;
+    if (!eu) { carregando = false; aviso = 'Esperando o GPS'; return ir('rotas'); }
+    aviso = ''; carregando = true; tocou = false; temposTela = { tela: 0 }; ir('rotas');
+    temposTela.tela = Date.now() - t0;
     const aprendidas = (d.var || []).filter(v => v.v === s.v && metros([eu.lon, eu.lat], v.pontos[0]) < 3000)
       .map(v => Object.assign({}, v, { variacao: v, aprendida: true }));
+    const juntar = novas => {
+      novas.forEach(n => { if (opcoes.filter(o => !o.aprendida).length < 3 && opcoes.every(o => junto(n.pontos, o.pontos) < .65)) { n.pedagios = pedagiosDa(n.pontos); opcoes.push(n); } });
+    };
+    const mostrar = () => { pintar(); desenha(); };
+    const primeira = valhalla('route', Object.assign({ locations: [partida(), { lat: d.lat, lon: d.lon }] }, custo())).then(r => {
+      if (!vale() || !r.trip || opcoes.length) return;
+      juntar([montar(r.trip)]); temposTela.primeira = Date.now() - t0; mostrar(); setTimeout(enquadrar, 50);
+    }, () => { });
     try {
       const novas = await caminhos(partida(), d);
-      if (pedido !== pedidoRota) return;
-      opcoes = novas.slice(0, 3 - Math.min(aprendidas.length, 1)).concat(aprendidas);
+      await primeira;
+      if (!vale()) return;
+      juntar(novas); aprendidas.forEach(a => { a.pedagios = pedagiosDa(a.pontos); opcoes.push(a); }); mostrar(); setTimeout(enquadrar, 50);
+      await Promise.all(opcoes.filter(o => !o.aprendida).map(o => analisar(o).then(() => { if (vale()) desenha(); })));
+      if (!vale()) return;
+      // evitar pedágio não pode virar atalho por rua local: se só sobrar isso, mostra a tradicional com o custo
+      if (motor() && s.pref[s.v]['Evitar pedágio']) {
+        s.pref[s.v]['Evitar pedágio'] = false; const paga = custo(); s.pref[s.v]['Evitar pedágio'] = true;
+        const r = await valhalla('route', Object.assign({ locations: [partida(), { lat: d.lat, lon: d.lon }] }, paga));
+        if (r.trip && vale()) {
+          const t = montar(r.trip); t.pedagios = pedagiosDa(t.pontos); await analisar(t);
+          if (t.classes && opcoes.every(o => !o.classes || o.classes.local > t.classes.local + 1.5) && opcoes.every(o => junto(t.pontos, o.pontos) < .9)) { t.forcada = true; opcoes.push(t); }
+        }
+      }
+      const escolhido = tocou && opcoes[sel];
       await classificar(opcoes);
-      if (pedido !== pedidoRota) return;
-      sel = Math.max(0, opcoes.findIndex(o => o.variacao && o.variacao.fixa));
+      if (!vale()) return;
+      const f = opcoes.findIndex(o => o.forcada);
+      if (f > 0) opcoes.unshift(opcoes.splice(f, 1)[0]);
+      const fixa = opcoes.findIndex(o => o.variacao && o.variacao.fixa);
+      sel = escolhido ? Math.max(0, opcoes.indexOf(escolhido)) : Math.max(0, fixa);
       aviso = opcoes.length ? '' : 'Sem caminho';
-    } catch (e) { if (pedido !== pedidoRota) return; opcoes = aprendidas; aviso = 'Sem internet'; }
-    pintar(); desenha(); setTimeout(enquadrar, 100);
+    } catch (e) { if (!vale()) return; if (!opcoes.length) { opcoes = aprendidas; aviso = 'Sem internet'; } }
+    carregando = false; temposTela.tudo = Date.now() - t0; window.temposRota = temposTela;
+    mostrar(); setTimeout(enquadrar, 100);
   }
   function comecar() {
     const o = opcoes[sel];
     if (!o) return;
+    pedidoRota++; carregando = false;          // o que ainda estiver chegando das alternativas não mexe mais na tela
     rota = Object.assign({}, o, { destino, acumulado: medir(o.pontos), i: 0, desde: 0, naFalha: '', ditas: {}, avisados: {} });
     seguindo = true; radares = []; pistas = []; fora = []; quadro.m = null; if (fixo) fixo.m = null;
     prepararVia(rota);
@@ -434,7 +596,7 @@ const Nav = (() => {
   function anotar(txt) { diario = diario.concat(new Date().toLocaleTimeString('pt-BR') + ' ' + txt).slice(-300); gravar('meedrive.log', diario); }
   /* fora da rota: distância acima do limiar (15 a 40 m, conforme a precisão), em pelo menos 2 registros
      e por 5 s ou 80 m; muito longe, na hora. Rumo igual não impede: é o caso da via paralela */
-  let fora = [], recalculando = false, ultimaTentativa = 0;
+  let fora = [], recalculando = false, ultimaTentativa = 0, pedidoAtual = null, latencia = 500;
   function conferirDesvio(d, p) {
     const limiar = Math.max(s.v === 'a pé' ? 25 : 15, Math.min(40, eu.acc || 15));
     if ((eu.acc || 0) > 50 || d <= limiar) {
@@ -445,17 +607,20 @@ const Nav = (() => {
     if (ultimo && ultimo.p[0] === p[0] && ultimo.p[1] === p[1]) return !!rota.desvio;      // mesmo registro de GPS
     fora.push({ t: Date.now(), p, d });
     const andou = metros(fora[0].p, p), seg = (Date.now() - fora[0].t) / 1000;
-    if (fora.length >= 2 && (seg >= 5 || andou >= 80 || d > 100)) {
+    if (fora.length >= 3 && seg >= 1.8 || fora.length >= 2 && (d > 2 * limiar + 10 || andou >= 80)) {
       if (!rota.desvio) { rota.desvio = true; anotar(`desvio: ${Math.round(d)} m da rota (limiar ${Math.round(limiar)}, precisão ${Math.round(eu.acc || 0)}), ${fora.length} registros, ${Math.round(andou)} m, ${Math.round(seg)} s`); pintar(); }
-      if (!recalculando && Date.now() - ultimaTentativa > (rota.naFalha ? 10000 : 3000)) refazer();
+      if (Date.now() - ultimaTentativa > (recalculando ? 4000 : rota.naFalha ? 8000 : 2000)) refazer();
     }
     return !!rota.desvio;
   }
   /** recalcula; numa rota aprendida, leva de volta ao trajeto gravado */
   async function refazer() {
     const r = rota;
-    if (!r || recalculando) return;
-    recalculando = true; ultimaTentativa = Date.now(); r.naFalha = ''; const t0 = Date.now(); desenha();
+    if (!r) return;
+    if (pedidoAtual) pedidoAtual.abort();            // o pedido velho não interessa mais
+    const meu = window.AbortController ? new AbortController() : null;
+    pedidoAtual = meu; recalculando = true; ultimaTentativa = Date.now(); r.naFalha = '';
+    const t0 = Date.now(), tDesvio = fora.length ? fora[0].t : t0; let tResposta = t0; desenha();
     try {
       let nova;
       if (r.aprendida) {
@@ -470,18 +635,21 @@ const Nav = (() => {
           .filter(m => m.begin_shape_index >= alvo).map(m => Object.assign({}, m, { begin_shape_index: m.begin_shape_index - alvo + ida.pontos.length }))) };
       } else {
         const meio = parada ? [{ lat: parada.lat, lon: parada.lon }] : [];
-        const resposta = await valhalla('route', Object.assign({ locations: [partida()].concat(meio, [{ lat: r.destino.lat, lon: r.destino.lon }]) }, custo()));
+        const resposta = await valhalla('route', Object.assign({ locations: [partidaPrevista()].concat(meio, [{ lat: r.destino.lat, lon: r.destino.lon }]) }, custo()), false, meu);
+        tResposta = Date.now(); latencia = tResposta - t0;
         if (!resposta.trip) throw new Error('resposta vazia');
         nova = montar(resposta.trip);
       }
-      if (rota !== r) return;
+      if (rota !== r || pedidoAtual !== meu) return;
       Object.assign(r, nova, { acumulado: medir(nova.pontos), i: 0, ditas: {}, desvio: false, limites: null, alertas: [] });
       fora = []; quadro.m = null; if (fixo) fixo.m = null;
-      anotar('rota nova em ' + (Date.now() - t0) + ' ms');
-      pintar(); prepararVia(r); falar('Rota recalculada', 'manobra');
+      pintar();
+      const tProcesso = Date.now();
+      requestAnimationFrame(() => anotar(`rota nova. tempos em ms: confirmar desvio ${t0 - tDesvio}, servidor ${tResposta - t0}, processar ${tProcesso - tResposta}, desenhar ${Date.now() - tProcesso}`));
+      setTimeout(() => prepararVia(r), 50);       // faixas, limites, pedágio e alertas vêm depois falar('Rota recalculada', 'manobra');
     } catch (e) {
-      if (rota === r) { r.naFalha = e.message || 'erro'; anotar('falha ao recalcular: ' + r.naFalha); }
-    } finally { recalculando = false; desenha(); }
+      if (rota === r && pedidoAtual === meu) { r.naFalha = e.message || 'erro'; anotar('falha ao recalcular: ' + r.naFalha); }
+    } finally { if (pedidoAtual === meu) { recalculando = false; pedidoAtual = null; desenha(); } }
   }
 
   // ---------- radares e faixas do caminho (OpenStreetMap) ----------
@@ -610,6 +778,7 @@ const Nav = (() => {
   async function prepararAlertas(r) {
     r.alertas = [];
     if (!motor()) return;
+    pedagiosDa(r.pontos).forEach(q => r.alertas.push({ tipo: 'Pedágio', m: q.m, ate: q.m, antes: 1200, peso: .5, praca: q.x, texto: (q.x.ff ? 'Free flow' : 'Pedágio') + ' · ' + precoPraca(q.x) }));
     const A = r.acumulado, total = A[A.length - 1], L = r.limites || [];
     let antes = 0;
     L.forEach((v, k) => {
@@ -629,10 +798,10 @@ const Nav = (() => {
     let fim = -1e9;
     for (let k = 0; k + 16 < giros.length; k++) {
       const m = k * 30, trecho = giros.slice(k, k + 16);
-      if (m < fim || (L[pts[k][2]] || 0) < 60 || esquinas.some(e => e > m - 100 && e < m + 580)) continue;
+      if (m < fim || (L[pts[k][2]] > 0 && L[pts[k][2]] < 50) || esquinas.some(e => e > m - 100 && e < m + 580)) continue;
       let soma = 0, trocas = 0, lado = 0;
       trecho.forEach(g => { if (Math.abs(g) < 6) return; soma += Math.abs(g); const l = g > 0 ? 1 : -1; if (lado && l !== lado) trocas++; lado = l; });
-      if (soma >= 220 && trocas >= 2) { r.alertas.push({ tipo: 'Curvas', m, ate: m + 480, texto: 'Curvas sinuosas', peso: 1 }); fim = m + 1500; }
+      if (soma >= 190 && trocas >= 2) { r.alertas.push({ tipo: 'Curvas', m, ate: m + 480, texto: 'Curvas sinuosas', peso: 1 }); fim = m + 1500; }
     }
     // serra: subida ou descida de 5% ou mais por pelo menos 1,5 km
     try {
@@ -654,7 +823,7 @@ const Nav = (() => {
   function alertaAtual() {
     if (!rota || !rota.alertas || rota.andou === undefined) return null;
     const antes = Math.max(300, (fixo ? fixo.vel / 3.6 : 0) * 15);
-    return rota.alertas.filter(a => s.alertas[a.tipo] && a.m - rota.andou < antes && a.m - rota.andou > -60).sort((a, b) => a.peso - b.peso || a.m - b.m)[0] || null;
+    return rota.alertas.filter(a => s.alertas[a.tipo] && a.m - rota.andou < (a.antes || antes) && a.m - rota.andou > -60).sort((a, b) => a.peso - b.peso || a.m - b.m)[0] || null;
   }
 
   // ---------- categorias: ordenadas pelo desvio ----------
@@ -1052,15 +1221,28 @@ const Nav = (() => {
   const hora = t => new Date(Date.now() + t * 1000).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
   function telaRotas() {
     const salvo = destino && lugares.some(l => l.id === destino.id), o = opcoes[sel];
-    const rapida = Math.min.apply(null, opcoes.map(x => x.tempo)), curta = opcoes.length && opcoes.find(x => x.tempo === rapida).metros;
-    const mais = x => x.tempo - rapida < 60 ? 'mais rápida' : '+' + minutos(x.tempo - rapida) + (x.metros - curta > 200 ? ' · +' + dist(x.metros - curta) : '');
+    const rapida = Math.min.apply(null, opcoes.map(x => x.tempo));
+    const linhaMotivo = (x, k) => {
+      if (x.forcada) return 'Tradicional, com pedágio';
+      if (x.atalho) return 'Atalho · passa por ruas locais';
+      const mais = x.tempo - rapida < 60 ? '' : '+' + minutos(x.tempo - rapida);
+      if (k === 0 && x.motivo) return 'Recomendada · ' + x.motivo;
+      return [mais, motor() && !(x.pedagios || []).length && !x.pedagio ? 'sem pedágio' : ''].filter(Boolean).join(' · ');
+    };
+    const cartoes = opcoes.map((x, k) => `<button class="card alt ${k === sel ? 'on' : ''}" data-a="sel:${k}">
+      <span class="t"><b>${minutos(x.tempo)}</b>${motor() ? `<u>${textoPedagio(x)}</u>` : ''}<s>${dist(x.metros)}</s></span>
+      <strong>${x.variacao && x.variacao.fixa ? '📌 ' : ''}${x.vias && x.vias.length ? 'Por ' + esc(x.vias.map(curto).join(', ')) : carregando ? '…' : esc(x.nome)}</strong>
+      <small>${[linhaMotivo(x, k), 'chega ' + hora(x.tempo), x.aprendida ? 'aprendida' : ''].filter(Boolean).join(' · ')}</small></button>`).join('');
+    const vazio = carregando ? '<div class="card alt vazio"><i class="girando"></i></div>'.repeat(Math.max(0, (opcoes.length ? 2 : 3) - opcoes.length)) : '';
     return `<div class="escolha"><div class="topo"><button class="redondo" data-a="ir:destinos" aria-label="Voltar">${i('volta')}</button><h1>${esc(destino ? destino.nome.slice(0, 16) : 'Rotas')}</h1>${!destino || salvo || travado() ? '<span style="width:56px"></span>' : '<button class="redondo" data-a="salvar" aria-label="Salvar local">★</button>'}</div>
-    ${aviso ? `<div class="msg">${esc(aviso)}</div>` : ''}${destino && destino.aprox ? '<button class="card op" data-a="ajustar">⚠ Posição aproximada<span>Ajustar pino</span></button>' : ''}<div class="lista">${opcoes.map((x, k) => `<button class="card alt ${k === sel ? 'on' : ''}" data-a="sel:${k}">
-      ${k === 0 && x.motivo ? `<em>Recomendada · ${esc(x.motivo)}</em>` : ''}<strong>${x.variacao && x.variacao.fixa ? '📌 ' : ''}${esc(x.nome)}</strong>
-      <span><b>${minutos(x.tempo)}</b> ${dist(x.metros)} · chega ${hora(x.tempo)}</span>
-      <small>${[opcoes.length > 1 ? mais(x) : '', x.pedagio ? 'pedágio' : '', x.aprendida ? 'aprendida' : ''].filter(Boolean).join(' · ')}</small></button>`).join('')}
+    ${aviso ? `<div class="msg">${esc(aviso)}</div>` : ''}${destino && destino.aprox ? '<button class="card op" data-a="ajustar">⚠ Posição aproximada<span>Ajustar pino</span></button>' : ''}<div class="lista">${cartoes}${vazio}
     ${o && o.aprendida && !travado() ? `<div class="par"><button data-a="fixar">${o.variacao.fixa ? 'Desafixar' : 'Fixar'}</button><button data-a="apagar">Apagar</button></div>` : ''}</div>
-    <div class="par">${inicio()}${opcoes.length ? '<button class="cta" data-a="iniciar">Iniciar</button>' : ''}</div></div>`;
+    <div class="par"><button data-a="depois">Sair depois</button>${opcoes.length ? '<button class="cta" data-a="iniciar">Ir agora</button>' : ''}</div></div>`;
+  }
+  function botaoEvitar() {
+    if (!motor()) return '';
+    const n = ['pedágio', 'rodovia', 'balsa'];
+    return `<div class="evitar"><button data-a="abrirevitar" class="${n.some(x => s.pref[s.v]['Evitar ' + x]) ? 'on' : ''}">Evitar</button>${evitando ? n.map(x => `<button data-a="ev:Evitar ${x}" class="${s.pref[s.v]['Evitar ' + x] ? 'on' : ''}">${x[0].toUpperCase() + x.slice(1)}</button>`).join('') : ''}</div>`;
   }
   const GIRO = { 9: 45, 10: 90, 11: 135, 12: 180, 13: 180, 14: -135, 15: -90, 16: -45, 18: 45, 19: -45, 20: 45, 21: -45, 23: 30, 24: -30 };
   const flecha = tipo => `<svg viewBox="0 0 24 24" style="transform:rotate(${GIRO[tipo] || 0}deg)"><path d="M12 21V4M5 11l7-7 7 7"/></svg>`;
@@ -1070,8 +1252,10 @@ const Nav = (() => {
   const velocidade = () => !eu || eu.idade > 6 ? null : Math.round(suave);
   const manobraPerto = () => !!(rota && rota.ate !== undefined && rota.ate < Math.max(250, (fixo ? fixo.vel / 3.6 : 0) * 14));
   function painel() {
+    if (mapa) mapa.getContainer().classList.toggle('longe', mapa.getZoom() < 13);
     atualizarPostos();
-    if (s.tela === 'rotas') { por('#n-topo', ''); por('#n-lado', ''); por('#n-baixo', telaRotas()); return; }
+    atualizarPedagios();
+    if (s.tela === 'rotas') { por('#n-topo', botaoEvitar()); por('#n-lado', ''); por('#n-baixo', telaRotas()); return; }
     if (ajuste) {
       por('#n-topo', '<div class="card ajuste">⚠ Posição aproximada<small>Arraste o mapa até o lugar certo</small></div><div class="pino"></div>');
       por('#n-lado', '');
@@ -1082,8 +1266,8 @@ const Nav = (() => {
     por('#n-topo', !rota ? '' : rota.naFalha ? `<button class="card manobra col" data-a="recalcular"><div><div><b>Sem rota nova</b><span>${esc(rota.naFalha)} · tocar para tentar de novo</span></div></div></button>`
       : rota.desvio ? '<div class="card manobra col"><div><i class="girando"></i><div><b>Recalculando…</b></div></div></div>'
       : rota.prox ? `<div class="card manobra col"><div>${flecha(rota.prox.type)}<div><b>${dist(rota.ate)}</b><span>${esc(rota.prox.rua)}</span></div></div>${motor() && rota.ate < 500 ? faixas(rota.prox.indice, rota.prox.type) : ''}</div>` : '');
-    const radar = s.alertas.Radar ? radarAFrente() : null, v = velocidade(), al = radar ? null : alertaAtual();
-    por('#n-lado', `<div class="card pil velocimetro ${v !== null && limite && v > limite + s.tol ? 'acima' : ''}"><i class="placa">${limite || '—'}</i><div><b>${v === null ? '--' : v}</b>${v === null ? 'sem GPS' : 'km/h'}</div></div>${radar ? `<div class="card pil radar">${CAMERA}<span>Radar${radar.r.limite ? ' ' + radar.r.limite : ''}<br>${dist(radar.d)}</span></div>` : ''}${al ? `<div class="card pil alerta">⚠<span>${al.texto}${al.m > rota.andou + 30 ? '<br>' + dist(al.m - rota.andou) : ''}</span></div>` : ''}${semGps ? '<div class="card pil alerta">⚠<span>Sem GPS<br>posição estimada</span></div>' : ''}<button class="card redondinho" data-a="voz" aria-label="Comando de voz">${i('mic')}</button>${s.tocador && s.musica ? `<button class="card redondinho musicaico ${s.player ? 'on' : ''} ${manobraPerto() ? 'apagado' : ''}" data-a="player" aria-label="Música">${i('nota')}</button>` : ''}${s.upd && s.upd.fase === 'baixando' ? `<div class="card pil baixa">⬇ ${s.upd.total ? Math.floor(s.upd.baixado * 100 / s.upd.total) + '%' : '…'}</div>` : ''}${seguindo ? '' : `<button class="card redondinho" data-a="centralizar" aria-label="Centralizar">${MIRA}</button>`}`);
+    const radar = s.alertas.Radar ? radarAFrente() : null, v = velocidade(), al = radar ? null : alertaAtual() || pedagioLivre();
+    por('#n-lado', `<div class="card pil velocimetro ${v !== null && limite && v > limite + s.tol ? 'acima' : ''}"><i class="placa">${limite || '—'}</i><div><b>${v === null ? '--' : v}</b>${v === null ? 'sem GPS' : 'km/h'}</div></div>${radar ? `<div class="card pil radar">${CAMERA}<span>Radar${radar.r.limite ? ' ' + radar.r.limite : ''}<br>${dist(radar.d)}</span></div>` : ''}${al ? `<div class="card pil alerta">⚠<span>${al.texto}${al.falta ? '<br>' + dist(al.falta) : al.m > rota.andou + 30 ? '<br>' + dist(al.m - rota.andou) : ''}</span></div>` : ''}${avisoFF && Date.now() < avisoFF.ate ? `<div class="card pil alerta"><span>${avisoFF.texto}</span></div>` : ''}${semGps ? '<div class="card pil alerta">⚠<span>Sem GPS<br>posição estimada</span></div>' : ''}<button class="card redondinho" data-a="voz" aria-label="Comando de voz">${i('mic')}</button>${s.tocador && s.musica ? `<button class="card redondinho musicaico ${s.player ? 'on' : ''} ${manobraPerto() ? 'apagado' : ''}" data-a="player" aria-label="Música">${i('nota')}</button>` : ''}${s.upd && s.upd.fase === 'baixando' ? `<div class="card pil baixa">⬇ ${s.upd.total ? Math.floor(s.upd.baixado * 100 / s.upd.total) + '%' : '…'}</div>` : ''}${seguindo ? '' : `<button class="card redondinho" data-a="centralizar" aria-label="Centralizar">${MIRA}</button>`}`);
     // música: só um ícone; o player abre por cima do mapa e recolhe sozinho perto de manobra
     const perto = manobraPerto(), temMusica = s.tocador && s.musica;
     if (!temMusica || perto) s.player = false;
@@ -1092,7 +1276,7 @@ const Nav = (() => {
       <div><button data-a="midia:ant" aria-label="Voltar música">${i('ant')}</button><button class="play" data-a="midia:toca" aria-label="Tocar ou pausar">${i(m.tocando ? 'pausa' : 'play')}</button><button data-a="midia:prox" aria-label="Passar música">${i('prox')}</button></div></div>` : '';
     const resta = rota ? rota.resta || rota.tempo : 0, parado = rota && (rota.desvio || rota.naFalha);
     const sair = `<button class="quad x" data-a="ir:inicio" aria-label="Tela inicial">${i('casa')}</button>`;
-    por('#n-baixo', cartaoPosto() + toca + (parada ? `<button class="card op" data-a="semparada">● ${esc(parada.nome)}<span>✕</span></button>` : '') + (rota
+    por('#n-baixo', cartaoPraca() + cartaoPosto() + toca + (parada ? `<button class="card op" data-a="semparada">● ${esc(parada.nome)}<span>✕</span></button>` : '') + (rota
       ? `<div class="card eta"><b>${parado ? '--:--' : hora(resta)}</b><span>${parado ? '' : minutos(resta) + ' · ' + dist(rota.falta || rota.metros)}</span><button class="quad x" data-a="ir:destinos" aria-label="Parada">＋</button>${rota.aprendida ? '<button class="quad x" data-a="ponto" aria-label="Salvar ponto">●</button>' : ''}${sair}<button class="quad" data-a="parar" aria-label="Encerrar">${i('x')}</button></div>`
       : `<div class="card eta"><button class="para" data-a="${travado() ? 'ir:destinos' : 'digitar'}">${i('ir')}${esc(s.local || (!eu ? 'Procurando local…' : aviso || 'Para onde?'))}</button>${sair}</div>`));
   }
@@ -1154,7 +1338,12 @@ const Nav = (() => {
       else if (rota.ate < cedo && !rota.ditas['c' + k]) { rota.ditas['c' + k] = true; falar('Em ' + dist(rota.ate).replace(' m', ' metros') + ', ' + frase, 'manobra'); }
     }
     const al = alertaAtual();
-    if (al && !al.dito) { al.dito = true; falar(al.texto, 'alerta'); }
+    if (al && !al.dito && al.tipo !== 'Pedágio') { al.dito = true; falar(al.texto, 'alerta'); }
+    (rota.alertas || []).filter(a => a.tipo === 'Pedágio').forEach(a => {
+      const f = a.m - andou;
+      if (f > 0 && f < 1200 && !a.falado && s.alertas['Pedágio por voz']) { a.falado = true; falar((a.praca.ff ? 'Free flow' : 'Pedágio') + ' a ' + dist(f).replace(' m', ' metros') + ', ' + precoPraca(a.praca), 'alerta'); }
+      if (a.praca.ff && f < -20 && f > -500) passouFreeFlow(a.praca);
+    });
   }
   async function limiteDaVia() {
     if ((rota && rota.limites) || eu.vel < 8 || Date.now() - consultado < 10000 || (onde && metros([eu.lon, eu.lat], onde) < 80)) return;
@@ -1199,7 +1388,7 @@ const Nav = (() => {
   return {
     latencia: () => tempos.length ? Math.round(tempos.reduce((a, b) => a + b) / tempos.length) : 0,
     abrir, entender, digitou, telaDestinos, telaRotas, resumo, painel,
-    guiando: () => !!rota, manobraPerto, BANDEIRAS,
+    guiando: () => !!rota, manobraPerto, BANDEIRAS, freeflow,
     escolhendo: () => { abrir(); setTimeout(enquadrar, 200); },
     sairDaEscolha: () => { if (!rota) seguindo = true; },
     noMapa: () => noMapa,
@@ -1229,7 +1418,10 @@ const Nav = (() => {
       else if (c === 'recente') { if (recentes[+x]) usar(recentes[+x]); }
       else if (c === 'apagarrecente') { recentes.splice(+x, 1); gravar('meedrive.recentes', recentes); }
       else if (c === 'centralizar') { seguindo = true; desenha(); }
-      else if (c === 'fecharposto') posto = null;
+      else if (c === 'fecharposto') { posto = null; praca = null; }
+      else if (c === 'abrirevitar') evitando = !evitando;
+      else if (c === 'ev' && destino) { s.pref[s.v][x] = !s.pref[s.v][x]; salvarAjustes(); abrirDestino(destino); }
+      else if (c === 'depois') { falar('Destino guardado nos recentes'); pedidoRota++; ir('inicio'); }
       else if (c === 'irposto' && posto) { const d = { nome: 'Posto ' + posto[2], det: posto[3], lat: posto[0], lon: posto[1] }; posto = null; if (x === 'destino') { rota = null; abrirDestino(d); } else escolherLocal(d); }
       else if (c === 'recalcular') { ultimaTentativa = 0; refazer(); }
       else if (c === 'diagnostico') { const t = diario.join('\n') || 'sem registros'; if (N && N.copiar) N.copiar(t); falar('Diagnóstico copiado'); }
@@ -1241,7 +1433,7 @@ const Nav = (() => {
       else if (c === 'aqui' && l) { if (!eu) aviso = 'Esperando o GPS'; else { Object.assign(l, { lat: eu.lat, lon: eu.lon, det: '', var: [] }); salvar(); } editando = null; }
       else if (c === 'buscarpara' && l) { salvando = x; editando = null; aviso = 'Definir ' + l.nome; setTimeout(() => { if ($('#q')) $('#q').focus(); }, 50); }
       else if (c === 'excluir') { lugares = lugares.filter(y => y.id !== x); editando = null; salvar(); }
-      else if (c === 'sel') { sel = +x; pintar(); enquadrar(); }
+      else if (c === 'sel') { sel = +x; tocou = true; pintar(); enquadrar(); desenha(); }
       else if (c === 'iniciar') comecar();
       else if (c === 'parar') encerrar();
       else if (c === 'opcoes') opc = !opc;
