@@ -1007,7 +1007,7 @@ const Nav = (() => {
     const perto = manobraPerto(), temMusica = s.tocador && s.musica;
     if (!temMusica || perto) s.player = false;
     const m = s.musica;
-    const toca = s.player ? `<div class="card player"><header>${capa(m)}<div><b>${esc(m.titulo)}</b><span>${esc([m.artista, m.fonte].filter(Boolean).join(' · '))}</span></div><button data-a="player" aria-label="Recolher">⌄</button></header>
+    const toca = s.player ? `<div class="card player"><header>${capa(m)}<div><b>${esc(m.titulo)}</b><span>${esc([m.artista, m.fonte].filter(Boolean).join(' · '))}</span></div><button data-a="player" aria-label="Recolher"><i>›</i></button></header>
       <div><button data-a="midia:ant" aria-label="Voltar música">${i('ant')}</button><button class="play" data-a="midia:toca" aria-label="Tocar ou pausar">${i(m.tocando ? 'pausa' : 'play')}</button><button data-a="midia:prox" aria-label="Passar música">${i('prox')}</button></div></div>` : '';
     const resta = rota ? rota.resta || rota.tempo : 0, parado = rota && (rota.desvio || rota.naFalha);
     const sair = `<button class="quad x" data-a="ir:inicio" aria-label="Tela inicial">${i('casa')}</button>`;
