@@ -12,7 +12,8 @@ const motor = () => s.v === 'carro' || s.v === 'moto';
 
 const guardado = ler('meedrive.ajustes', {});
 const s = {
-  tela: 'inicio', v: guardado.v || 'carro', cor: guardado.cor || 'Laranja', voz: guardado.voz !== false, modo: guardado.modo || 'Mais rápida',
+  tela: 'inicio', v: guardado.v || 'carro', cor: guardado.cor || 'Laranja', voz: guardado.voz !== false, modo: guardado.trad ? guardado.modo : 'Tradicional',
+  nivel: guardado.nivel || 'Essencial', abaixa: guardado.abaixa !== false, alertas: Object.assign({ Radar: true, 'Redução': true, Curvas: true, Serra: true }, guardado.alertas),
   tol: guardado.tol === undefined ? 5 : guardado.tol, bipe: guardado.bipe !== false,
   apps: Object.assign({ WhatsApp: true, Telegram: true, SMS: true, Strava: true, 'Samsung Health': true }, guardado.apps),
   pref: Object.assign({
@@ -23,8 +24,9 @@ const s = {
   mov: false, pass: false, gps: null, musica: null, acesso: true, atividades: [], chamada: null,
   notif: null, resp: false, rascunho: '', ouvindo: false, versao: N && N.versao ? N.versao() : '', novaVersao: '', consulta: ''
 };
-const salvarAjustes = () => gravar('meedrive.ajustes', { v: s.v, cor: s.cor, voz: s.voz, modo: s.modo, tol: s.tol, bipe: s.bipe, apps: s.apps, pref: s.pref });
-const falar = t => { if (s.voz && N) N.falar(t); };
+const salvarAjustes = () => gravar('meedrive.ajustes', { v: s.v, cor: s.cor, voz: s.voz, modo: s.modo, trad: true, nivel: s.nivel, abaixa: s.abaixa, alertas: s.alertas, tol: s.tol, bipe: s.bipe, apps: s.apps, pref: s.pref });
+/* tipo: 'manobra', 'alerta' ou nada (resposta a um toque da pessoa, sempre falada) */
+const falar = (t, tipo) => { if (s.voz && N && t && !(s.nivel === 'Só alertas' && tipo === 'manobra')) N.falar(t); };
 const travado = () => s.mov && !s.pass;
 
 const b = (acao, ic, rot, cls) => `<button class="${cls || 'grande'}" data-a="${acao}">${ic ? i(ic) : ''}${rot ? `<span>${rot}</span>` : ''}</button>`;
@@ -56,27 +58,31 @@ function atualizacao() {
 const T = {
   inicio: () => `<div class="tela" id="t-home"><div class="h1">
     <div class="topo"><span class="marca"><img src="mee.png" alt="mee">Drive</span><span class="veic">${i(s.v)}${nome(s.v)}</span></div>
-    <div class="velo"><b data-vel>0</b><div class="linhav"><span data-sinal>km/h</span><i class="limite" data-limite hidden></i></div></div>
+    <div class="velo"><b data-vel>0</b><div class="linhav"><span data-sinal>km/h</span></div><i class="placa" data-limite hidden></i></div>
     ${Nav.resumo()}${atividade()}${patinete()}
     ${atualizacao()}
-    ${s.acesso ? `<div class="card musica"><button class="faixa" data-a="ir:musica">${capa(s.musica)}<div><b>${esc(s.musica ? s.musica.titulo : 'Nada tocando')}</b><span>${esc(s.musica ? [s.musica.artista, s.musica.fonte].filter(Boolean).join(' · ') : '')}</span></div></button>${ctrl()}</div>`
+    ${s.acesso ? `<div class="card musica ${s.musica ? '' : 'vazia'}"><button class="faixa" data-a="ir:musica">${capa(s.musica)}<div><b>${esc(s.musica ? s.musica.titulo : 'Nada tocando')}</b><span>${esc(s.musica ? [s.musica.artista, s.musica.fonte].filter(Boolean).join(' · ') : '')}</span></div></button>${ctrl()}</div>`
       : `<button class="card op" data-a="permitir">Liberar música e mensagens${i('cadeado')}</button>`}
     </div><div class="atalhos">${b('ir:nav', 'ir', 'Navegar', Nav.guiando() ? 'on' : ' ')}${b('assistente', 'mic', 'Voz', ' ')}${b('lugar:casa', 'casa', 'Casa', 'so-externa')}${b('voz', 'ir', 'Falar destino', 'so-externa')}${b('telefone', 'fone', 'Telefone', ' ')}${b('ir:config', 'gear', 'Ajustes', ' ')}</div></div>`,
   musica: () => `<div class="tela">${topo('Música')}${capa(s.musica, 'capona')}
     <div class="centro"><h2>${esc(s.musica ? s.musica.titulo : 'Nada tocando')}</h2><p>${esc(s.musica ? s.musica.artista : '')}</p><p class="fonte">${esc(s.musica ? s.musica.fonte : '')}</p></div>
     <div class="empurra"></div>${ctrl()}<div class="empurra"></div></div>`,
   destinos: () => Nav.telaDestinos(),
-  rotas: () => Nav.telaRotas(),
   config: () => travado() ? `<div class="tela">${topo('Ajustes')}<div class="trava">${i('cadeado')}Pare para ajustar</div>${b('pass', '', 'Sou passageiro')}</div>` : `<div class="tela" id="t-config">${topo('Ajustes')}
     <div class="veiculos">${VEICULOS.map(v => b('v:' + v, v, nome(v), 'grande ' + (s.v === v ? 'on' : ''))).join('')}</div>
     <div class="sec">${nome(s.v)}</div>${Object.keys(s.pref[s.v]).map(k => `<button class="card op ${s.pref[s.v][k] ? 'on' : ''}" data-a="pref:${k}">${k}<i class="chave"></i></button>`).join('')}
-    <div class="sec">Avisos</div><button class="card op ${s.voz ? 'on' : ''}" data-a="falas">Voz<i class="chave"></i></button>
+    <div class="sec">Voz</div><button class="card op ${s.voz ? 'on' : ''}" data-a="falas">Voz<i class="chave"></i></button>
+    <button class="card op" data-a="nivel">Quanto fala<span>${s.nivel}</span></button>
+    <button class="card op ${s.abaixa ? 'on' : ''}" data-a="abaixa">Abaixar a música<i class="chave"></i></button>
+    <div class="sec">Rota</div><button class="card op" data-a="trocamodo">Preferência<span>${s.modo}</span></button>
+    <div class="sec">Alertas</div>${Object.keys(s.alertas).map(k => `<button class="card op ${s.alertas[k] ? 'on' : ''}" data-a="alerta:${k}">${k}<i class="chave"></i></button>`).join('')}
     <button class="card op ${s.bipe ? 'on' : ''}" data-a="bipe">Apito acima do limite<i class="chave"></i></button>
     <button class="card op" data-a="tol">Tolerância<span>+${s.tol} km/h</span></button>
     <div class="sec">Cor</div><div class="cores">${Object.keys(CORES).map(n => `<button class="${s.cor === n ? 'on' : ''}" style="background:${CORES[n][0]}" data-a="cor:${n}" aria-label="${n}"></button>`).join('')}</div>
     <div class="sec">Ler notificações</div><button class="card op" data-a="permitir">Acesso<span style="color:${s.acesso ? '#4cd27a' : '#ff6b5e'}">${s.acesso ? 'Liberado' : 'Liberar'}</span></button>
     ${Object.keys(s.apps).map(k => `<button class="card op ${s.apps[k] ? 'on' : ''}" data-a="app:${k}">${k}<i class="chave"></i></button>`).join('')}
     <div class="sec">Versão ${esc(s.versao)}</div>${atualizacao() || `<button class="card op" data-a="procurar">${s.verificando ? '<span><i class="girando"></i>Verificando…</span>' : s.consulta || 'Verificar atualização'}</button>`}
+    <button class="card op" data-a="diagnostico">Copiar diagnóstico da rota</button>
     <div class="sobre-mee"><img src="mee.png" alt="mee"></div></div>`
 };
 
@@ -110,23 +116,24 @@ function desenha() {
   f.dataset.v = s.v;
   f.style.setProperty('--lar', CORES[s.cor][0]);
   f.style.setProperty('--sobre', CORES[s.cor][1]);
-  $('#nav').hidden = s.tela !== 'nav';
-  $('#conteudo').hidden = s.tela === 'nav';
-  trocar('conteudo', $('#conteudo'), s.tela === 'nav' ? '' : T[s.tela]());
-  if (s.tela === 'nav') Nav.painel();
+  const noMapa = s.tela === 'nav' || s.tela === 'rotas';
+  $('#nav').hidden = !noMapa;
+  $('#conteudo').hidden = noMapa;
+  trocar('conteudo', $('#conteudo'), noMapa ? '' : T[s.tela]());
+  if (noMapa) Nav.painel();
   trocar('sobre', $('#sobre-tela'), sobreposta());
   const vel = $('[data-vel]');
   if (vel) {
     vel.textContent = Math.round(s.gps ? s.gps.vel : 0);
     $('[data-sinal]').textContent = s.gps && s.gps.idade < 15 ? 'km/h' : s.local || 'Procurando local';
     const l = $('[data-limite]');
-    l.hidden = !(motor() && Nav.limite());
-    l.textContent = Nav.limite() || '';
+    l.hidden = !motor();
+    l.textContent = Nav.limite() || '—';
   }
 }
 
 function soltar() { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); }
-function ir(t) { soltar(); s.tela = t; if (t === 'nav') Nav.abrir(); desenha(); }
+function ir(t) { soltar(); if (s.tela === 'rotas' && t !== 'rotas') Nav.sairDaEscolha(); s.tela = t; if (t === 'nav') Nav.abrir(); desenha(); if (t === 'rotas') Nav.escolhendo(); }
 window.voltar = () => {
   if (s.ouvindo) return agir('cancelarvoz');
   if (s.notif) { fechar(); return desenha(); }
@@ -177,6 +184,10 @@ function agir(a) {
   else if (c === 'falas') s.voz = !s.voz;
   else if (c === 'pass') s.pass = true;
   else if (c === 'bipe') s.bipe = !s.bipe;
+  else if (c === 'nivel') s.nivel = ['Essencial', 'Completa', 'Só alertas'][(['Essencial', 'Completa', 'Só alertas'].indexOf(s.nivel) + 1) % 3];
+  else if (c === 'abaixa') { s.abaixa = !s.abaixa; if (N && N.abaixarMusica) N.abaixarMusica(s.abaixa); }
+  else if (c === 'trocamodo') s.modo = ['Tradicional', 'Mais rápida', 'Mais curta'][(['Tradicional', 'Mais rápida', 'Mais curta'].indexOf(s.modo) + 1) % 3];
+  else if (c === 'alerta') s.alertas[x] = !s.alertas[x];
   else if (c === 'tol') s.tol = s.tol >= 10 ? 0 : s.tol + 5;
   else if (c === 'midia') { if (N) N.midia(x); setTimeout(tique, 300); }
   else if (c === 'permitir') { if (N) N.permitirNotificacoes(); }
@@ -240,4 +251,4 @@ function tique() {
   Nav.posicao(s.gps);
   desenha();
 }
-window.addEventListener('load', () => { desenha(); setInterval(tique, 1000); if (N) N.procurarAtualizacao(false); });
+window.addEventListener('load', () => { desenha(); setInterval(tique, 1000); if (N) N.procurarAtualizacao(false); if (N && N.abaixarMusica) N.abaixarMusica(s.abaixa); });

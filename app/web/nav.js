@@ -21,8 +21,9 @@ const Nav = (() => {
     let costing = 'auto';
     if (s.v === 'carro') { if (p['Evitar pedágio']) o.use_tolls = 0; if (p['Evitar balsa']) o.use_ferry = 0; }
     if (s.v === 'moto') { costing = 'motorcycle'; if (p['Evitar rodovia']) o.use_highways = 0; if (p['Evitar terra']) o.use_trails = 0; }
+    // tradicional: via principal, sem atalho por rua local, serviço ou rua de convivência
+    if (motor() && s.modo === 'Tradicional') { if (o.use_highways === undefined) o.use_highways = 1; Object.assign(o, { maneuver_penalty: 40, service_penalty: 120, use_living_streets: 0 }); }
     if (motor() && s.modo === 'Mais curta') o.shortest = true;
-    if (s.v === 'carro' && s.modo === 'Equilibrada') o.use_highways = .5;
     if (s.v === 'bicicleta' || s.v === 'patinete') {
       costing = 'bicycle';
       o.use_roads = p['Preferir ciclovia'] ? .35 : .6;
@@ -56,8 +57,11 @@ const Nav = (() => {
     return pontos;
   }
   async function valhalla(acao, pedido, corpo) {
-    const r = await (corpo ? fetch(ROTAS + acao, { method: 'POST', body: JSON.stringify(pedido) }) : fetch(ROTAS + acao + '?json=' + encodeURIComponent(JSON.stringify(pedido))));
-    return r.json();
+    const c = window.AbortController ? new AbortController() : null, prazo = c && setTimeout(() => c.abort(), 15000), o = c ? { signal: c.signal } : {};
+    try {
+      const r = await (corpo ? fetch(ROTAS + acao, Object.assign(o, { method: 'POST', body: JSON.stringify(pedido) })) : fetch(ROTAS + acao + '?json=' + encodeURIComponent(JSON.stringify(pedido)), o));
+      return await r.json();
+    } catch (e) { throw new Error(e.name === 'AbortError' ? 'tempo esgotado' : 'erro de rede'); } finally { clearTimeout(prazo); }
   }
   function via(manobras) {
     const soma = {};
@@ -72,7 +76,7 @@ const Nav = (() => {
       pontos = pontos.concat(decodificar(perna.shape));
       manobras = manobras.concat(perna.maneuvers.map(m => Object.assign({}, m, { begin_shape_index: m.begin_shape_index + inicio, end_shape_index: m.end_shape_index + inicio })));
     });
-    return Object.assign({ pontos, manobras, tempo: trip.summary.time, metros: trip.summary.length * 1000 }, via(manobras));
+    return Object.assign({ pontos, manobras, pedagio: !!trip.summary.has_toll, tempo: trip.summary.time, metros: trip.summary.length * 1000 }, via(manobras));
   }
   function junto(a, b) {
     const alvo = b.filter((x, k) => !(k % 3) || k === b.length - 1);
@@ -122,16 +126,76 @@ const Nav = (() => {
     }
     return lista;
   }
+  const PRINCIPAL = ['motorway', 'trunk', 'primary'], LOCAL = ['residential', 'service_other', 'unclassified', 'living_street'];
+  const curto = n => n.replace(/^Arco Rodoviário.*/i, 'Arco Metropolitano').replace(/^Rodovia (Presidente )?Dutra$/i, 'Dutra').replace(/^Rodovia Presidente /i, 'Rod. ').replace(/^Avenida /i, 'Av. ').replace(/^Rodovia /i, 'Rod. ').replace(/^Estrada /i, 'Estr. ');
+  /** pergunta ao servidor por quais vias a rota passa */
+  async function analisar(o) {
+    try {
+      const t = await valhalla('trace_attributes', { shape: o.pontos.map(p => ({ lon: p[0], lat: p[1] })), costing: 'auto', shape_match: 'walk_or_snap',
+        filters: { attributes: ['edge.road_class', 'edge.names', 'edge.length', 'edge.speed_limit', 'edge.begin_shape_index', 'edge.end_shape_index', 'edge.tunnel', 'edge.bridge'], action: 'include' } }, true);
+      if (!t.edges) return;
+      const limites = [], vias = {}, obras = [];
+      let total = 0, principal = 0, local = 0;
+      t.edges.forEach((a, ordem) => {
+        const km = a.length || 0, v = a.speed_limit > 0 && a.speed_limit < 200 ? Math.round(a.speed_limit) : 0;
+        for (let k = a.begin_shape_index; k <= a.end_shape_index; k++) limites[k] = v;
+        total += km;
+        if (a.tunnel || a.bridge) obras.push(a.begin_shape_index);
+        if (PRINCIPAL.indexOf(a.road_class) >= 0) principal += km;
+        if (LOCAL.indexOf(a.road_class) >= 0) local += km;
+        const nomes = a.names || [], n = nomes.find(x => !/^[A-Z]{2}[- ]?\d/.test(x)) || nomes[0];
+        if (!n) return;
+        const x = vias[n] || (vias[n] = { n, km: 0, forte: 0, ordem });
+        x.km += km; if (PRINCIPAL.indexOf(a.road_class) >= 0) x.forte += km;
+      });
+      const todas = Object.values(vias), minimo = Math.max(1.2, total * .08);
+      let grandes = todas.filter(x => x.forte >= minimo);
+      if (!grandes.length) grandes = todas.slice().sort((a, b) => b.forte - a.forte || b.km - a.km).slice(0, 2);
+      grandes = grandes.sort((a, b) => b.forte - a.forte).slice(0, 4).sort((a, b) => a.ordem - b.ordem);
+      Object.assign(o, { limites, obras, classes: { total, principal, local }, vias: grandes.map(x => x.n) });
+      if (grandes.length) { o.nome = 'Via ' + grandes.map(x => curto(x.n)).join(' → '); o.principal = grandes.slice().sort((a, b) => b.km - a.km)[0].n; }
+    } catch (e) { /* fica o nome simples */ }
+  }
+  const conversoes = o => o.manobras.filter(m => m.type >= 9 && m.type <= 16).length;
+  /** a recomendada vem primeiro: tradicional pesa rua local e conversões, não só o relógio */
+  async function classificar(lista) {
+    await Promise.all(lista.filter(o => !o.aprendida).map(analisar));
+    const nota = o => o.tempo + (s.modo === 'Tradicional' && o.classes ? o.classes.local * 150 + conversoes(o) * 15 + (1 - o.classes.principal / (o.classes.total || 1)) * o.tempo * .5 : 0);
+    if (s.modo === 'Mais curta') lista.sort((a, b) => a.metros - b.metros);
+    else lista.sort((a, b) => nota(a) - nota(b));
+    const r = lista[0];
+    if (!r || lista.length < 2) return lista;
+    const outras = lista.slice(1), parte = o => o.classes ? o.classes.principal / (o.classes.total || 1) : 0;
+    const evitada = [].concat.apply([], outras.map(o => o.vias || [])).find(v => r.vias && r.vias.indexOf(v) < 0 && /brasil/i.test(v));
+    r.motivo = s.modo === 'Mais curta' ? 'menor distância' : evitada ? 'evita a ' + curto(evitada)
+      : outras.every(o => parte(r) >= parte(o)) && r.classes ? 'mais tradicional' : outras.every(o => conversoes(r) <= conversoes(o)) ? 'menos conversões' : 'melhor equilíbrio';
+    return lista;
+  }
   const partida = () => { const de = { lat: eu.lat, lon: eu.lon }; if (eu.rumo !== undefined && eu.vel > 8) de.heading = Math.round(eu.rumo); return de; };
 
   // ---------- mapa ----------
   const corDestaque = () => CORES[s.cor][0];
-  const corRota = () => ['case', ['get', 'sel'], corDestaque(), '#777c85'];
+  const corRota = () => ['match', ['get', 'tipo'], 'sel', corDestaque(), 'feita', '#a9adb6', '#777c85'];
+  const linhaGeo = (tipo, c) => ({ type: 'Feature', properties: { tipo }, geometry: { type: 'LineString', coordinates: c } });
+  /* a parte já percorrida fica cinza; no desvio, a rota velha apaga e um tracejado liga até onde a pessoa está */
+  function desenhoRotas() {
+    let f;
+    if (rota) {
+      const m = quadro.m, P = rota.pontos;
+      if (rota.desvio) f = [linhaGeo('outra', P)];
+      else if (m === null) f = [linhaGeo('sel', P)];
+      else { const x = noCaminho(m); f = [linhaGeo('feita', P.slice(0, x.k + 1).concat([x.p])), linhaGeo('sel', [x.p].concat(P.slice(x.k + 1)))]; }
+    } else f = opcoes.map((o, k) => linhaGeo(k === sel ? 'sel' : 'outra', o.pontos)).sort((a, b) => (a.properties.tipo === 'sel') - (b.properties.tipo === 'sel'));
+    return { type: 'FeatureCollection', features: f.filter(x => x.geometry.coordinates.length > 1) };
+  }
+  function ligacao() {
+    const f = [];
+    if (rota && rota.desvio && eu) f.push(linhaGeo('ligacao', [[eu.lon, eu.lat], rota.pontos[rota.i]]));
+    return { type: 'FeatureCollection', features: f };
+  }
   const rua = (id, classes, cor, fina, larga) => ({ id, type: 'line', source: 'osm', 'source-layer': 'transportation',
     filter: ['match', ['get', 'class'], classes, true, false], layout: { 'line-cap': 'round', 'line-join': 'round' },
     paint: { 'line-color': cor, 'line-width': ['interpolate', ['linear'], ['zoom'], 12, fina, 17, larga] } });
-  const desenhoRotas = () => ({ type: 'FeatureCollection', features: (rota ? [{ p: rota.pontos, sel: true }] : opcoes.map((o, k) => ({ p: o.pontos, sel: k === sel })))
-    .sort((a, b) => a.sel - b.sel).map(o => ({ type: 'Feature', properties: { sel: o.sel }, geometry: { type: 'LineString', coordinates: o.p } })) });
   let noMapa = false, radarEm = null, radarQuando = 0;
   function abrir() {
     noMapa = true;
@@ -141,15 +205,16 @@ const Nav = (() => {
     const js = document.createElement('script'); js.src = 'lib/maplibre-gl.js'; js.dataset.mapa = '1';
     js.onload = () => {
       try {
-        mapa = new maplibregl.Map({ container: 'mapa', attributionControl: false, pitch: 45, zoom: eu ? 16 : 3, center: eu ? [eu.lon, eu.lat] : [-51, -14],
+        mapa = new maplibregl.Map({ container: 'mapa', attributionControl: false, pitch: 45, zoom: eu ? 15.5 : 3, center: eu ? [eu.lon, eu.lat] : [-51, -14],
           style: { version: 8, glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
-            sources: { osm: { type: 'vector', url: 'https://tiles.openfreemap.org/planet' }, rota: { type: 'geojson', data: desenhoRotas() } },
+            sources: { osm: { type: 'vector', url: 'https://tiles.openfreemap.org/planet' }, rota: { type: 'geojson', data: desenhoRotas() }, ligacao: { type: 'geojson', data: ligacao() } },
             layers: [{ id: 'fundo', type: 'background', paint: { 'background-color': '#17191d' } },
               { id: 'agua', type: 'fill', source: 'osm', 'source-layer': 'water', paint: { 'fill-color': '#1d2c38' } },
               rua('locais', ['minor', 'service', 'path'], '#353a42', 1, 10), rua('medias', ['secondary', 'tertiary'], '#474d57', 1.5, 14),
               rua('principais', ['motorway', 'trunk', 'primary'], '#5a606b', 2.5, 19),
               { id: 'rota', type: 'line', source: 'rota', layout: { 'line-cap': 'round', 'line-join': 'round' },
-                paint: { 'line-color': corRota(), 'line-width': ['case', ['get', 'sel'], 11, 7] } },
+                paint: { 'line-color': corRota(), 'line-width': ['match', ['get', 'tipo'], 'sel', 11, 'feita', 11, 7] } },
+              { id: 'ligacao', type: 'line', source: 'ligacao', paint: { 'line-color': '#c2c7cf', 'line-width': 4, 'line-dasharray': [1, 1.5] } },
               { id: 'nomes', type: 'symbol', source: 'osm', 'source-layer': 'transportation_name', minzoom: 13,
                 layout: { 'symbol-placement': 'line', 'text-field': ['get', 'name'], 'text-font': ['Noto Sans Regular'], 'text-size': 14 },
                 paint: { 'text-color': '#c2c7cf', 'text-halo-color': '#17191d', 'text-halo-width': 1.5 } }] } });
@@ -157,8 +222,9 @@ const Nav = (() => {
       mapa.addControl(new maplibregl.AttributionControl({ compact: false }), 'bottom-left');
       const el = document.createElement('div');
       el.innerHTML = '<svg viewBox="0 0 40 44" style="width:40px;height:44px"><path d="M20 2l18 40-18-9-18 9z" style="fill:#fff;stroke:#000"/></svg>';
+      el.style.zIndex = 5;
       seta = new maplibregl.Marker({ element: el, rotationAlignment: 'map' }).setLngLat(mapa.getCenter()).addTo(mapa);
-      mapa.on('load', () => { pintar(); acompanhar(); centrarAjuste(); });
+      mapa.on('load', () => { pintar(); animar(); centrarAjuste(); });
       // qualquer gesto da pessoa (arrastar, pinça, girar) solta o mapa e mostra o botão de centralizar
       const soltar = e => { if (e.originalEvent && seguindo) { seguindo = false; desenha(); } };
       ['dragstart', 'zoomstart', 'rotatestart', 'pitchstart'].forEach(n => mapa.on(n, soltar));
@@ -166,28 +232,84 @@ const Nav = (() => {
     document.head.append(css, js);
   }
   const MIRA = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2" fill="currentColor"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg>';
-  function acompanhar() {
-    if (!mapa || !eu || !seta) return;
-    seta.setLngLat([eu.lon, eu.lat]).setRotation(eu.rumo || 0);
-    if (seguindo && s.tela === 'nav') mapa.easeTo({ center: [eu.lon, eu.lat], bearing: eu.rumo === undefined ? mapa.getBearing() : eu.rumo,
-      zoom: Math.max(mapa.getZoom(), 16), offset: [0, window.innerHeight < 560 ? 25 : 60], duration: 900, easing: t => t });
+  /* entre um registro do GPS e outro o cursor desliza pela linha com a última velocidade; sem sinal, segue estimado */
+  let fixo = null, quadro = { m: null, lon: null, lat: null, rumo: 0, zoom: 15.5 }, ultimoQuadro = 0, ultimoTraco = 0, andando = false;
+  function noCaminho(m) {
+    const A = rota.acumulado, P = rota.pontos;
+    let a = 0, z = A.length - 1;
+    while (z - a > 1) { const k = (a + z) >> 1; if (A[k] <= m) a = k; else z = k; }
+    const f = Math.max(0, Math.min(1, (m - A[a]) / (A[z] - A[a] || 1)));
+    return { k: a, p: [P[a][0] + (P[z][0] - P[a][0]) * f, P[a][1] + (P[z][1] - P[a][1]) * f], rumo: azimute(P[a], P[z]) };
   }
+  const volta = (de, para) => ((para - de + 540) % 360) - 180;
+  function zoomAlvo() {
+    if (!rota) return 15.8;
+    const perto = Math.max(220, (fixo ? fixo.vel / 3.6 : 0) * 9);
+    return rota.ate !== undefined && rota.ate < perto ? 17.6 : 15.3;
+  }
+  function animar() {
+    if (andando) return;
+    andando = true;
+    const passo = () => {
+      requestAnimationFrame(passo);
+      const agora = Date.now();
+      if (!mapa || !seta || !fixo || s.tela !== 'nav' || document.hidden || agora - ultimoQuadro < 33) return;
+      const dt = Math.min(.25, (agora - ultimoQuadro) / 1000); ultimoQuadro = agora;
+      const idade = (agora - fixo.t) / 1000, v = fixo.vel > 3 ? fixo.vel / 3.6 : 0;
+      let rumo = fixo.rumo;
+      if (rota && fixo.m !== null && !rota.desvio) {
+        const alvo = fixo.m + v * Math.min(idade, 180);
+        if (quadro.m === null || Math.abs(alvo - quadro.m) > 300) quadro.m = alvo;
+        else quadro.m += v * dt * (idade < 180) + (alvo - quadro.m - v * dt) * Math.min(1, dt * 1.6);
+        quadro.m = Math.max(0, Math.min(rota.acumulado[rota.acumulado.length - 1], quadro.m));
+        const x = noCaminho(quadro.m);
+        quadro.lon = x.p[0]; quadro.lat = x.p[1]; rumo = x.rumo;
+      } else {
+        quadro.m = null;
+        const d = v * Math.min(idade, 2), r = (fixo.rumo || 0) * Math.PI / 180;
+        const lon = fixo.lon + Math.sin(r) * d / (111195 * Math.cos(fixo.lat * Math.PI / 180)), lat = fixo.lat + Math.cos(r) * d / 111195;
+        if (quadro.lon === null || metros([quadro.lon, quadro.lat], [lon, lat]) > 300) { quadro.lon = lon; quadro.lat = lat; }
+        else { quadro.lon += (lon - quadro.lon) * Math.min(1, dt * 4); quadro.lat += (lat - quadro.lat) * Math.min(1, dt * 4); }
+      }
+      if (rumo !== undefined) quadro.rumo += volta(quadro.rumo, rumo) * Math.min(1, dt * 3);
+      quadro.zoom += (zoomAlvo() - quadro.zoom) * Math.min(1, dt * 1.5);
+      seta.setLngLat([quadro.lon, quadro.lat]).setRotation(quadro.rumo);
+      if (seguindo && !ajuste) mapa.jumpTo({ center: [quadro.lon, quadro.lat], bearing: quadro.rumo, zoom: quadro.zoom, pitch: 45,
+        padding: { top: window.innerHeight < 560 ? 60 : 160, bottom: 0, left: 0, right: 0 } });
+      if (rota && agora - ultimoTraco > 700 && mapa.getSource('rota')) { ultimoTraco = agora; mapa.getSource('rota').setData(desenhoRotas()); }
+    };
+    requestAnimationFrame(passo);
+  }
+  const CAMERA = '<svg viewBox="0 0 24 24"><path d="M3 8h3l2-3h8l2 3h3v11H3z"/><circle cx="12" cy="13" r="3.5"/></svg>';
   function pintar() {
     if (!mapa || !window.maplibregl) return;
-    if (mapa.getSource('rota')) mapa.getSource('rota').setData(desenhoRotas());
+    if (mapa.getSource('rota')) { mapa.getSource('rota').setData(desenhoRotas()); mapa.getSource('ligacao').setData(ligacao()); }
     marcos.forEach(m => m.remove());
     const ponto = (p, cor) => new maplibregl.Marker({ color: cor, scale: .8 }).setLngLat([p.lon, p.lat]).addTo(mapa);
+    const selo = (classe, html, p) => { const el = document.createElement('div'); el.className = classe; el.innerHTML = html; return new maplibregl.Marker({ element: el }).setLngLat(p).addTo(mapa); };
     marcos = [];
     if (destino && destino.lat && !ajuste) marcos.push(ponto(destino, '#ffffff'));
     if (parada) marcos.push(ponto(parada, corDestaque()));
-    radares.forEach(r => {
-      const el = document.createElement('div');
-      el.className = 'radar-mapa';
-      el.innerHTML = r.limite ? `<b>${r.limite}</b>` : i('radar');
-      marcos.push(new maplibregl.Marker({ element: el }).setLngLat(r.p).addTo(mapa));
-    });
+    radares.forEach(r => marcos.push(selo('radar-mapa', CAMERA, r.p)));
+    // plaquinha só onde o limite da via muda
+    if (rota && rota.limites) {
+      let antes = 0, onde = -1e9, n = 0;
+      rota.limites.forEach((v, k) => {
+        if (!v || v === antes) return;
+        if (antes && rota.acumulado[k] - onde > 250 && n < 40) { marcos.push(selo('placa-mapa', v, rota.pontos[k])); onde = rota.acumulado[k]; n++; }
+        antes = v;
+      });
+    }
     const v = rota && rota.variacao;
     if (v) (v.paradas || []).forEach(p => marcos.push(ponto(p, '#ffb06a')));
+  }
+  function enquadrar() {
+    if (!mapa || !opcoes.length) return;
+    const b = new maplibregl.LngLatBounds();
+    opcoes.forEach(o => o.pontos.forEach(p => b.extend(p)));
+    const h = window.innerHeight;
+    seguindo = false;
+    mapa.fitBounds(b, { padding: { top: 80, bottom: Math.round(h * .55), left: 30, right: 30 }, pitch: 0, bearing: 0, duration: 600 });
   }
 
   // ---------- escolher destino ----------
@@ -203,25 +325,59 @@ const Nav = (() => {
       const novas = await caminhos(partida(), d);
       if (pedido !== pedidoRota) return;
       opcoes = novas.slice(0, 3 - Math.min(aprendidas.length, 1)).concat(aprendidas);
+      await classificar(opcoes);
+      if (pedido !== pedidoRota) return;
       sel = Math.max(0, opcoes.findIndex(o => o.variacao && o.variacao.fixa));
       aviso = opcoes.length ? '' : 'Sem caminho';
     } catch (e) { if (pedido !== pedidoRota) return; opcoes = aprendidas; aviso = 'Sem internet'; }
-    pintar(); desenha();
+    pintar(); desenha(); setTimeout(enquadrar, 100);
   }
   function comecar() {
     const o = opcoes[sel];
     if (!o) return;
-    rota = Object.assign({}, o, { destino, acumulado: medir(o.pontos), i: 0, fora: 0, calculada: Date.now(), ditas: {}, avisados: {} });
-    seguindo = true; radares = []; pistas = [];
-    buscarVia(rota); limitesDaRota(rota);
-    falar('Vamos. ' + (o.nome.indexOf('Atalho') === 0 ? 'Na contramão, desça e empurre. ' : '') + (o.manobras[0] ? o.manobras[0].instruction : ''));
+    rota = Object.assign({}, o, { destino, acumulado: medir(o.pontos), i: 0, desde: 0, naFalha: '', ditas: {}, avisados: {} });
+    seguindo = true; radares = []; pistas = []; fora = []; quadro.m = null; if (fixo) fixo.m = null;
+    prepararVia(rota);
+    falar('Vamos. ' + (o.nome.indexOf('Atalho') === 0 ? 'Na contramão, desça e empurre. ' : ''), 'manobra');
     ir('nav');
   }
-  function encerrar() { pedidoRota++; rota = null; destino = null; parada = null; opcoes = []; radares = []; pistas = []; radarEm = null; pintar(); ir(noMapa ? 'nav' : 'inicio'); }
-  /** fora do caminho: recalcula; numa rota aprendida, leva de volta ao trajeto gravado */
+  async function prepararVia(r) {
+    buscarVia(r);
+    if (!r.limites) await limitesDaRota(r);
+    if (rota !== r) return;
+    pintar(); prepararAlertas(r);
+  }
+  function encerrar() { pedidoRota++; rota = null; destino = null; parada = null; opcoes = []; radares = []; pistas = []; radarEm = null; fora = []; quadro.m = null; seguindo = true; pintar(); ir(noMapa ? 'nav' : 'inicio'); }
+
+  /* diagnóstico do desvio, para copiar nos Ajustes */
+  let diario = ler('meedrive.log', []);
+  function anotar(txt) { diario = diario.concat(new Date().toLocaleTimeString('pt-BR') + ' ' + txt).slice(-300); gravar('meedrive.log', diario); }
+  /* fora da rota: distância acima do limiar (15 a 40 m, conforme a precisão), em pelo menos 2 registros
+     e por 5 s ou 80 m; muito longe, na hora. Rumo igual não impede: é o caso da via paralela */
+  let fora = [], recalculando = false, ultimaTentativa = 0;
+  function conferirDesvio(d, p) {
+    const limiar = Math.max(s.v === 'a pé' ? 25 : 15, Math.min(40, eu.acc || 15));
+    if ((eu.acc || 0) > 50 || d <= limiar) {
+      if (rota.desvio && d <= limiar) { rota.desvio = false; rota.naFalha = ''; anotar('voltou à rota'); pintar(); }
+      fora = []; return false;
+    }
+    const ultimo = fora[fora.length - 1];
+    if (ultimo && ultimo.p[0] === p[0] && ultimo.p[1] === p[1]) return !!rota.desvio;      // mesmo registro de GPS
+    fora.push({ t: Date.now(), p, d });
+    const andou = metros(fora[0].p, p), seg = (Date.now() - fora[0].t) / 1000;
+    if (fora.length >= 2 && (seg >= 5 || andou >= 80 || d > 100)) {
+      if (!rota.desvio) { rota.desvio = true; anotar(`desvio: ${Math.round(d)} m da rota (limiar ${Math.round(limiar)}, precisão ${Math.round(eu.acc || 0)}), ${fora.length} registros, ${Math.round(andou)} m, ${Math.round(seg)} s`); pintar(); }
+      if (!recalculando && Date.now() - ultimaTentativa > (rota.naFalha ? 10000 : 3000)) refazer();
+    }
+    return !!rota.desvio;
+  }
+  /** recalcula; numa rota aprendida, leva de volta ao trajeto gravado */
   async function refazer() {
     const r = rota;
+    if (!r || recalculando) return;
+    recalculando = true; ultimaTentativa = Date.now(); r.naFalha = ''; const t0 = Date.now(); desenha();
     try {
+      let nova;
       if (r.aprendida) {
         const g = r.variacao.pontos, p = [eu.lon, eu.lat];
         let perto = 0, menor = 1e12;
@@ -229,19 +385,23 @@ const Nav = (() => {
         const acum = medir(g);
         let alvo = perto;
         while (alvo < g.length - 1 && acum[alvo] - acum[perto] < 400) alvo++;
-        const volta = montar((await valhalla('route', Object.assign({ locations: [partida(), { lon: g[alvo][0], lat: g[alvo][1] }] }, custo()))).trip);
-        if (rota !== r) return;
-        r.pontos = volta.pontos.concat(g.slice(alvo));
-        r.manobras = volta.manobras.filter(m => m.type < 4 || m.type > 6).concat(r.variacao.manobras
-          .filter(m => m.begin_shape_index >= alvo).map(m => Object.assign({}, m, { begin_shape_index: m.begin_shape_index - alvo + volta.pontos.length })));
+        const ida = montar((await valhalla('route', Object.assign({ locations: [partida(), { lon: g[alvo][0], lat: g[alvo][1] }] }, custo()))).trip);
+        nova = { pontos: ida.pontos.concat(g.slice(alvo)), manobras: ida.manobras.filter(m => m.type < 4 || m.type > 6).concat(r.variacao.manobras
+          .filter(m => m.begin_shape_index >= alvo).map(m => Object.assign({}, m, { begin_shape_index: m.begin_shape_index - alvo + ida.pontos.length }))) };
       } else {
-        const nova = (await caminhos(partida(), r.destino, parada))[0];
-        if (rota !== r || !nova) return;
-        Object.assign(r, nova);
+        const meio = parada ? [{ lat: parada.lat, lon: parada.lon }] : [];
+        const resposta = await valhalla('route', Object.assign({ locations: [partida()].concat(meio, [{ lat: r.destino.lat, lon: r.destino.lon }]) }, custo()));
+        if (!resposta.trip) throw new Error('resposta vazia');
+        nova = montar(resposta.trip);
       }
-      Object.assign(r, { acumulado: medir(r.pontos), i: 0, ditas: {} });
-      r.limites = null; pintar(); buscarVia(r); limitesDaRota(r); falar('Rota recalculada');
-    } catch (e) { aviso = 'Sem internet'; }
+      if (rota !== r) return;
+      Object.assign(r, nova, { acumulado: medir(nova.pontos), i: 0, ditas: {}, desvio: false, limites: null, alertas: [] });
+      fora = []; quadro.m = null; if (fixo) fixo.m = null;
+      anotar('rota nova em ' + (Date.now() - t0) + ' ms');
+      pintar(); prepararVia(r); falar('Rota recalculada', 'manobra');
+    } catch (e) {
+      if (rota === r) { r.naFalha = e.message || 'erro'; anotar('falha ao recalcular: ' + r.naFalha); }
+    } finally { recalculando = false; desenha(); }
   }
 
   // ---------- radares e faixas do caminho (OpenStreetMap) ----------
@@ -275,7 +435,7 @@ const Nav = (() => {
     try {
       const e = await overpass(`[out:json][timeout:25];(node[highway=speed_camera](around:40,${linha});way[highway]["turn:lanes"](around:15,${linha});way[highway]["turn:lanes:forward"](around:15,${linha});way[highway][lanes](around:15,${linha}););out tags geom;`);
       if (rota !== r) return;
-      radares = e.filter(x => x.type === 'node').map(x => ({ p: [x.lon, x.lat], limite: parseInt((x.tags || {}).maxspeed, 10) || 0 }));
+      radares = semRepetir(e.filter(x => x.type === 'node'), r);
       pistas = e.filter(x => x.type === 'way' && x.geometry);
       pintar();
     } catch (erro) { /* sem radares e faixas desta vez */ }
@@ -324,6 +484,19 @@ const Nav = (() => {
       return caixa(dirs, dirs.some(d => lado === 'through' ? d === 'through' : d.indexOf(lado) >= 0));
     }).join('') + '</div>';
   }
+  function semRepetir(nos, r) {
+    const lista = [];
+    nos.forEach(x => {
+      const p = [x.lon, x.lat], t = x.tags || {}, dir = parseFloat(t.direction);
+      if (r && !isNaN(dir)) {                       // fiscaliza o outro sentido: não interessa
+        let k = 0, menor = 1e12;
+        for (let n = 0; n < r.pontos.length - 1; n++) { const d = noTrecho(p, r.pontos[n], r.pontos[n + 1]).d; if (d < menor) { menor = d; k = n; } }
+        if (difere(azimute(r.pontos[k], r.pontos[k + 1]), dir) < 60) return;   // câmera virada a favor olha para quem vem
+      }
+      if (!lista.some(y => metros(y.p, p) < 80)) lista.push({ p, limite: parseInt(t.maxspeed, 10) || 0 });
+    });
+    return lista;
+  }
   function radarAFrente() {
     if (!eu) return null;
     let perto = null;
@@ -344,13 +517,64 @@ const Nav = (() => {
       const e = await overpass(`[out:json][timeout:20];node[highway=speed_camera](around:1500,${eu.lat.toFixed(5)},${eu.lon.toFixed(5)});out;`);
       if (rota) return;
       radarEm = p;
-      radares = e.map(x => ({ p: [x.lon, x.lat], limite: parseInt((x.tags || {}).maxspeed, 10) || 0 }));
+      radares = semRepetir(e);
       pintar();
     } catch (erro) { /* tenta de novo depois */ }
   }
   function avisarRadar() {
     const radar = radarAFrente();
-    if (radar && radar.d < 450 && !radar.r.dito) { radar.r.dito = true; falar('Radar à frente' + (radar.r.limite ? ', limite ' + radar.r.limite : '')); }
+    if (s.alertas.Radar && radar && radar.d < 450 && !radar.r.dito) { radar.r.dito = true; falar('Radar à frente' + (radar.r.limite ? ', limite ' + radar.r.limite : ''), 'alerta'); }
+  }
+
+  // ---------- alertas: só com dado real (limites, desenho da via e altitude) ----------
+  async function prepararAlertas(r) {
+    r.alertas = [];
+    if (!motor()) return;
+    const A = r.acumulado, total = A[A.length - 1], L = r.limites || [];
+    let antes = 0;
+    L.forEach((v, k) => {
+      if (!v) return;
+      if (antes && (antes - v >= 30 || antes >= 60 && v <= antes * .7)) {
+        let j = k;
+        while (j < L.length - 1 && (!L[j + 1] || L[j + 1] === v)) j++;
+        if (A[j] - A[k] >= 250 && !r.alertas.some(a => a.texto === 'Reduza para ' + v && A[k] - a.m < 3000)) r.alertas.push({ tipo: 'Redução', m: A[k], ate: A[k], texto: 'Reduza para ' + v, peso: 0 });
+      }
+      antes = v;
+    });
+    // curvas: muito giro e para os dois lados em 500 m, longe de conversões e em via de 60 ou mais
+    const pos = m => { let k = 0; while (k < A.length - 2 && A[k + 1] < m) k++; const f = (m - A[k]) / (A[k + 1] - A[k] || 1); return [r.pontos[k][0] + (r.pontos[k + 1][0] - r.pontos[k][0]) * f, r.pontos[k][1] + (r.pontos[k + 1][1] - r.pontos[k][1]) * f, k]; };
+    const pts = []; for (let m = 0; m < total; m += 30) pts.push(pos(m));
+    const giros = pts.map((p, k) => k && k < pts.length - 1 ? volta(azimute(pts[k - 1], p), azimute(p, pts[k + 1])) : 0);
+    const esquinas = r.manobras.map(m => A[m.begin_shape_index]);
+    let fim = -1e9;
+    for (let k = 0; k + 16 < giros.length; k++) {
+      const m = k * 30, trecho = giros.slice(k, k + 16);
+      if (m < fim || (L[pts[k][2]] || 0) < 60 || esquinas.some(e => e > m - 100 && e < m + 580)) continue;
+      let soma = 0, trocas = 0, lado = 0;
+      trecho.forEach(g => { if (Math.abs(g) < 6) return; soma += Math.abs(g); const l = g > 0 ? 1 : -1; if (lado && l !== lado) trocas++; lado = l; });
+      if (soma >= 220 && trocas >= 2) { r.alertas.push({ tipo: 'Curvas', m, ate: m + 480, texto: 'Curvas sinuosas', peso: 1 }); fim = m + 1500; }
+    }
+    // serra: subida ou descida de 5% ou mais por pelo menos 1,5 km
+    try {
+      const passo = Math.max(1, Math.ceil(r.pontos.length / 1500));
+      const h = await valhalla('height', { range: true, resample_distance: 200, shape: r.pontos.filter((x, k) => !(k % passo) || k === r.pontos.length - 1).map(p => ({ lon: p[0], lat: p[1] })) }, true);
+      const R = h.range_height || [];
+      for (let k = 0, j = 0; k < R.length; k++) {
+        while (j < R.length - 1 && R[j][0] - R[k][0] < 1500) j++;
+        const d = R[j][0] - R[k][0], dif = R[j][1] - R[k][1];
+        const tunel = (r.obras || []).some(n => A[n] > R[k][0] - 1000 && A[n] < R[j][0] + 1000);
+        if (!tunel && d >= 1500 && Math.abs(dif) / d >= .05 && R[k][1] != null) {
+          r.alertas.push({ tipo: 'Serra', m: R[k][0], ate: R[j][0], texto: dif > 0 ? 'Serra: subida' : 'Serra: descida', peso: 2 });
+          while (k < R.length - 1 && R[k][0] < R[j][0] + 4000) k++;
+        }
+      }
+    } catch (e) { /* sem altitude: sem aviso de serra */ }
+  }
+  /** um alerta por vez: redução antes de curva e de serra */
+  function alertaAtual() {
+    if (!rota || !rota.alertas || rota.andou === undefined) return null;
+    const antes = Math.max(300, (fixo ? fixo.vel / 3.6 : 0) * 15);
+    return rota.alertas.filter(a => s.alertas[a.tipo] && a.m - rota.andou < antes && a.m - rota.andou > -60).sort((a, b) => a.peso - b.peso || a.m - b.m)[0] || null;
   }
 
   // ---------- categorias: ordenadas pelo desvio ----------
@@ -743,15 +967,20 @@ const Nav = (() => {
     <div class="cats4" ${q ? 'hidden' : ''}>${Object.keys(CATS).map(c => b('cat:' + c, CATS[c][0], c, 'grande ' + (categoria === c ? 'on' : ''))).join('')}</div>
     <div class="lista" id="sug">${lista()}</div>
     ${travado() || q || categoria || rota ? '' : `<button class="card op" data-a="opcoes">Opções de rota<span>${s.modo}</span></button>`}
-    ${opc && !travado() ? `<div class="opc">${['Mais rápida', 'Mais curta', 'Equilibrada'].map(m => `<button class="${s.modo === m ? 'on' : ''}" data-a="modo:${m}">${m}</button>`).join('')}</div>` : ''}
+    ${opc && !travado() ? `<div class="opc">${['Tradicional', 'Mais rápida', 'Mais curta'].map(m => `<button class="${s.modo === m ? 'on' : ''}" data-a="modo:${m}">${m}</button>`).join('')}</div>` : ''}
     ${inicio()}</div>`;
+  const hora = t => new Date(Date.now() + t * 1000).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
   function telaRotas() {
     const salvo = destino && lugares.some(l => l.id === destino.id), o = opcoes[sel];
-    return `<div class="tela"><div class="topo"><button class="redondo" data-a="ir:destinos" aria-label="Voltar">${i('volta')}</button><h1>${esc(destino ? destino.nome.slice(0, 16) : 'Rotas')}</h1>${!destino || salvo || travado() ? '<span style="width:56px"></span>' : '<button class="redondo" data-a="salvar" aria-label="Salvar local">★</button>'}</div>
-    ${aviso ? `<div class="msg">${esc(aviso)}</div>` : ''}${destino && destino.aprox ? '<button class="card op" data-a="ajustar">⚠ Posição aproximada<span>Ajustar pino</span></button>' : ''}<div class="lista">${opcoes.map((x, k) => `<button class="card rota ${k === sel ? 'on' : ''}" data-a="sel:${k}"><b>${minutos(x.tempo)}</b><span>${x.variacao && x.variacao.fixa ? '📌 ' : ''}${esc(x.nome)}<small class="${x.aprendida ? 'apr' : ''}">${dist(x.metros)}${x.aprendida ? ' · aprendida' : ''}</small></span></button>`).join('')}
+    const rapida = Math.min.apply(null, opcoes.map(x => x.tempo)), curta = opcoes.length && opcoes.find(x => x.tempo === rapida).metros;
+    const mais = x => x.tempo - rapida < 60 ? 'mais rápida' : '+' + minutos(x.tempo - rapida) + (x.metros - curta > 200 ? ' · +' + dist(x.metros - curta) : '');
+    return `<div class="escolha"><div class="topo"><button class="redondo" data-a="ir:destinos" aria-label="Voltar">${i('volta')}</button><h1>${esc(destino ? destino.nome.slice(0, 16) : 'Rotas')}</h1>${!destino || salvo || travado() ? '<span style="width:56px"></span>' : '<button class="redondo" data-a="salvar" aria-label="Salvar local">★</button>'}</div>
+    ${aviso ? `<div class="msg">${esc(aviso)}</div>` : ''}${destino && destino.aprox ? '<button class="card op" data-a="ajustar">⚠ Posição aproximada<span>Ajustar pino</span></button>' : ''}<div class="lista">${opcoes.map((x, k) => `<button class="card alt ${k === sel ? 'on' : ''}" data-a="sel:${k}">
+      ${k === 0 && x.motivo ? `<em>Recomendada · ${esc(x.motivo)}</em>` : ''}<strong>${x.variacao && x.variacao.fixa ? '📌 ' : ''}${esc(x.nome)}</strong>
+      <span><b>${minutos(x.tempo)}</b> ${dist(x.metros)} · chega ${hora(x.tempo)}</span>
+      <small>${[opcoes.length > 1 ? mais(x) : '', x.pedagio ? 'pedágio' : '', x.aprendida ? 'aprendida' : ''].filter(Boolean).join(' · ')}</small></button>`).join('')}
     ${o && o.aprendida && !travado() ? `<div class="par"><button data-a="fixar">${o.variacao.fixa ? 'Desafixar' : 'Fixar'}</button><button data-a="apagar">Apagar</button></div>` : ''}</div>
-    ${opcoes.length ? '<button class="cta" data-a="iniciar">Iniciar</button>' : ''}
-    ${inicio()}</div>`;
+    <div class="par">${inicio()}${opcoes.length ? '<button class="cta" data-a="iniciar">Iniciar</button>' : ''}</div></div>`;
   }
   const GIRO = { 9: 45, 10: 90, 11: 135, 12: 180, 13: 180, 14: -135, 15: -90, 16: -45, 18: 45, 19: -45, 20: 45, 21: -45, 23: 30, 24: -30 };
   const flecha = tipo => `<svg viewBox="0 0 24 24" style="transform:rotate(${GIRO[tipo] || 0}deg)"><path d="M12 21V4M5 11l7-7 7 7"/></svg>`;
@@ -760,20 +989,23 @@ const Nav = (() => {
   const por = (id, html) => { if (pintado[id] !== html) $(id).innerHTML = pintado[id] = html; };
   const velocidade = () => !eu || eu.idade > 6 ? null : Math.round(suave);
   function painel() {
+    if (s.tela === 'rotas') { por('#n-topo', ''); por('#n-lado', ''); por('#n-baixo', telaRotas()); return; }
     if (ajuste) {
       por('#n-topo', '<div class="card ajuste">⚠ Posição aproximada<small>Arraste o mapa até o lugar certo</small></div><div class="pino"></div>');
       por('#n-lado', '');
       por('#n-baixo', `<button class="cta" data-a="pino">Usar este ponto</button><div class="card eta"><button class="para" data-a="pino:salvar">★ Usar e salvar</button><button class="quad x" data-a="ir:destinos" aria-label="Voltar">${i('volta')}</button></div>`);
       return;
     }
-    por('#n-topo', rota && rota.prox ? `<div class="card manobra col"><div>${flecha(rota.prox.type)}<div><b>${dist(rota.ate)}</b><span>${esc(rota.prox.rua)}</span></div></div>${motor() && rota.ate < 500 ? faixas(rota.prox.indice, rota.prox.type) : ''}</div>` : '');
-    const radar = radarAFrente(), v = velocidade();
-    por('#n-lado', `<div class="card pil velocimetro ${v !== null && limite && v > limite + s.tol ? 'acima' : ''}"><i class="placa">${limite || '—'}</i><div><b>${v === null ? '--' : v}</b>${v === null ? 'sem GPS' : 'km/h'}</div></div>${radar ? `<div class="card pil radar">${i('radar')}<span>Radar<br>${dist(radar.d)}</span></div>` : ''}<button class="card redondinho" data-a="voz" aria-label="Comando de voz">${i('mic')}</button>${s.upd && s.upd.fase === 'baixando' ? `<div class="card pil baixa">⬇ ${s.upd.total ? Math.floor(s.upd.baixado * 100 / s.upd.total) + '%' : '…'}</div>` : ''}${seguindo ? '' : `<button class="card redondinho" data-a="centralizar" aria-label="Centralizar">${MIRA}</button>`}`);
-    const resta = rota ? rota.resta || rota.tempo : 0;
-    const hora = new Date(Date.now() + resta * 1000).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+    const semGps = rota && (!eu || eu.idade > 8);
+    por('#n-topo', !rota ? '' : rota.naFalha ? `<button class="card manobra col" data-a="recalcular"><div><div><b>Sem rota nova</b><span>${esc(rota.naFalha)} · tocar para tentar de novo</span></div></div></button>`
+      : rota.desvio ? '<div class="card manobra col"><div><i class="girando"></i><div><b>Recalculando…</b></div></div></div>'
+      : rota.prox ? `<div class="card manobra col"><div>${flecha(rota.prox.type)}<div><b>${dist(rota.ate)}</b><span>${esc(rota.prox.rua)}</span></div></div>${motor() && rota.ate < 500 ? faixas(rota.prox.indice, rota.prox.type) : ''}</div>` : '');
+    const radar = s.alertas.Radar ? radarAFrente() : null, v = velocidade(), al = radar ? null : alertaAtual();
+    por('#n-lado', `<div class="card pil velocimetro ${v !== null && limite && v > limite + s.tol ? 'acima' : ''}"><i class="placa">${limite || '—'}</i><div><b>${v === null ? '--' : v}</b>${v === null ? 'sem GPS' : 'km/h'}</div></div>${radar ? `<div class="card pil radar">${CAMERA}<span>Radar${radar.r.limite ? ' ' + radar.r.limite : ''}<br>${dist(radar.d)}</span></div>` : ''}${al ? `<div class="card pil alerta">⚠<span>${al.texto}${al.m > rota.andou + 30 ? '<br>' + dist(al.m - rota.andou) : ''}</span></div>` : ''}${semGps ? '<div class="card pil alerta">⚠<span>Sem GPS<br>posição estimada</span></div>' : ''}<button class="card redondinho" data-a="voz" aria-label="Comando de voz">${i('mic')}</button>${s.upd && s.upd.fase === 'baixando' ? `<div class="card pil baixa">⬇ ${s.upd.total ? Math.floor(s.upd.baixado * 100 / s.upd.total) + '%' : '…'}</div>` : ''}${seguindo ? '' : `<button class="card redondinho" data-a="centralizar" aria-label="Centralizar">${MIRA}</button>`}`);
+    const resta = rota ? rota.resta || rota.tempo : 0, parado = rota && (rota.desvio || rota.naFalha);
     const sair = `<button class="quad x" data-a="ir:inicio" aria-label="Tela inicial">${i('casa')}</button>`;
     por('#n-baixo', (parada ? `<button class="card op" data-a="semparada">● ${esc(parada.nome)}<span>✕</span></button>` : '') + (rota
-      ? `<div class="card eta"><b>${hora}</b><span>${minutos(resta)} · ${dist(rota.falta || rota.metros)}</span><button class="quad x" data-a="ir:destinos" aria-label="Parada">＋</button>${rota.aprendida ? '<button class="quad x" data-a="ponto" aria-label="Salvar ponto">●</button>' : ''}${sair}<button class="quad" data-a="parar" aria-label="Encerrar">${i('x')}</button></div>`
+      ? `<div class="card eta"><b>${parado ? '--:--' : hora(resta)}</b><span>${parado ? '' : minutos(resta) + ' · ' + dist(rota.falta || rota.metros)}</span><button class="quad x" data-a="ir:destinos" aria-label="Parada">＋</button>${rota.aprendida ? '<button class="quad x" data-a="ponto" aria-label="Salvar ponto">●</button>' : ''}${sair}<button class="quad" data-a="parar" aria-label="Encerrar">${i('x')}</button></div>`
       : `<div class="card eta"><button class="para" data-a="${travado() ? 'ir:destinos' : 'digitar'}">${i('ir')}${esc(s.local || (!eu ? 'Procurando local…' : aviso || 'Para onde?'))}</button>${sair}</div>`));
   }
   /* acima do limite (com a tolerância dos Ajustes): destaca e, se ligado, apita */
@@ -804,27 +1036,37 @@ const Nav = (() => {
     let aqui = achar(rota.i - 3, rota.i + 40);
     if (aqui.d > 60) aqui = achar(0, L.length);
     rota.i = aqui.i;
-    if (rota.limites && aqui.d < 40) limite = rota.limites[aqui.i] || 0;
     const andou = rota.acumulado[aqui.i] + aqui.t * ((rota.acumulado[aqui.i + 1] || 0) - rota.acumulado[aqui.i]);
-    const total = rota.acumulado[L.length - 1], falta = total - andou;
-    if (falta < 35 && aqui.d < 60) { falar('Você chegou'); return encerrar(); }
+    if (rota.limites && aqui.d < 40) limite = rota.limites[aqui.i] || 0;
+    if (fixo) fixo.m = aqui.d < 40 ? andou : null;
+    if (conferirDesvio(aqui.d, p)) { if (fixo) fixo.m = null; return; }
+    if (rota.acumulado[L.length - 1] - andou < 35 && aqui.d < 60) { falar('Você chegou', 'manobra'); return encerrar(); }
     ((rota.variacao && rota.variacao.paradas) || []).forEach((x, k) => {
-      if (!rota.avisados[k] && metros(p, [x.lon, x.lat]) < 300) { rota.avisados[k] = true; falar('Ponto salvo à frente'); }
+      if (!rota.avisados[k] && metros(p, [x.lon, x.lat]) < 300) { rota.avisados[k] = true; falar('Ponto salvo à frente', 'alerta'); }
     });
-    rota.fora = aqui.d > (s.v === 'a pé' ? 30 : 50) ? rota.fora + 1 : 0;
-    if (rota.fora >= 4 && Date.now() - rota.calculada > 15000) { rota.fora = 0; rota.calculada = Date.now(); return refazer(); }
-    rota.falta = falta; rota.resta = rota.tempo * falta / total;
-    let k = rota.manobras.findIndex(m => m.begin_shape_index > aqui.i);
+    seguir(andou);
+    avisarRadar();
+  }
+  /* frases curtas para a voz "Essencial": sem nome de rua */
+  const CURTA = { 9: 'mantenha à direita', 10: 'vire à direita', 11: 'curva fechada à direita', 14: 'curva fechada à esquerda', 15: 'vire à esquerda', 16: 'mantenha à esquerda', 18: 'saída à direita', 19: 'saída à esquerda', 20: 'saída à direita', 21: 'saída à esquerda', 23: 'mantenha à direita', 24: 'mantenha à esquerda', 26: 'entre na rotatória', 4: 'destino à frente' };
+  /** manobra, tempo e falas a partir de quantos metros já foram (com GPS ou estimados) */
+  function seguir(andou) {
+    const total = rota.acumulado[rota.acumulado.length - 1], falta = Math.max(0, total - andou);
+    rota.andou = andou; rota.falta = falta; rota.resta = (rota.tempo || 0) * falta / (total || 1);
+    let k = rota.manobras.findIndex(m => rota.acumulado[m.begin_shape_index] > andou + 5);
     if (k < 0) k = rota.manobras.length - 1;
     const m = rota.manobras[k];
     if (!m) return;
     rota.ate = Math.max(0, rota.acumulado[m.begin_shape_index] - andou);
     rota.prox = { type: m.type, indice: m.begin_shape_index, rua: (m.street_names || [])[0] || m.instruction };
     const cedo = motor() ? 350 : s.v === 'a pé' ? 60 : 150, perto = motor() ? 60 : 25;
-    const frase = m.verbal_pre_transition_instruction || m.instruction;
-    if (rota.ate < perto && !rota.ditas['p' + k]) { rota.ditas['p' + k] = rota.ditas['c' + k] = true; falar(frase); }
-    else if (rota.ate < cedo && !rota.ditas['c' + k]) { rota.ditas['c' + k] = true; falar('Em ' + dist(rota.ate).replace(' m', ' metros') + ', ' + frase); }
-    avisarRadar();
+    const frase = s.nivel === 'Completa' ? m.verbal_pre_transition_instruction || m.instruction : CURTA[m.type];
+    if (frase) {
+      if (rota.ate < perto && !rota.ditas['p' + k]) { rota.ditas['p' + k] = rota.ditas['c' + k] = true; falar(frase, 'manobra'); }
+      else if (rota.ate < cedo && !rota.ditas['c' + k]) { rota.ditas['c' + k] = true; falar('Em ' + dist(rota.ate).replace(' m', ' metros') + ', ' + frase, 'manobra'); }
+    }
+    const al = alertaAtual();
+    if (al && !al.dito) { al.dito = true; falar(al.texto, 'alerta'); }
   }
   async function limiteDaVia() {
     if ((rota && rota.limites) || eu.vel < 8 || Date.now() - consultado < 10000 || (onde && metros([eu.lon, eu.lat], onde) < 80)) return;
@@ -870,6 +1112,8 @@ const Nav = (() => {
     latencia: () => tempos.length ? Math.round(tempos.reduce((a, b) => a + b) / tempos.length) : 0,
     abrir, entender, digitou, telaDestinos, telaRotas, resumo, painel,
     guiando: () => !!rota,
+    escolhendo: () => { abrir(); setTimeout(enquadrar, 200); },
+    sairDaEscolha: () => { if (!rota) seguindo = true; },
     noMapa: () => noMapa,
     saiu: () => { noMapa = false; if (ajuste) { ajuste = null; seguindo = true; } },
     limite: () => limite,
@@ -878,14 +1122,16 @@ const Nav = (() => {
     posicao(g) {
       if (!g) return;
       if (g.rumo === undefined || g.vel < 4) g.rumo = eu ? eu.rumo : undefined;
-      const primeira = !eu;
+      const primeira = !eu, novo = !eu || eu.lat !== g.lat || eu.lon !== g.lon || g.vel < 3;
       eu = g;
+      if (novo) fixo = { t: Date.now() - (g.idade || 0) * 1000, lon: g.lon, lat: g.lat, vel: g.vel, rumo: g.rumo, m: fixo ? fixo.m : null };
       suave = g.vel < 2 || Math.abs(g.vel - suave) > 25 ? g.vel : suave * .4 + g.vel * .6;
-      if (primeira && mapa) mapa.jumpTo({ center: [g.lon, g.lat], zoom: 16 });
-      if (g.idade > 15) return;
+      if (primeira && mapa) mapa.jumpTo({ center: [g.lon, g.lat], zoom: 15.5 });
+      // sem sinal (túnel): a manobra segue pela posição estimada, sem recalcular
+      if (g.idade > 4) { if (rota && !rota.desvio && quadro.m !== null && fixo.vel > 8 && g.idade < 180) seguir(quadro.m); return; }
       if (rota) guiar();
       else if (noMapa && s.tela === 'nav') { radaresPerto(); avisarRadar(); }
-      registrar(); limiteDaVia(); vigiar(); acompanhar();
+      registrar(); limiteDaVia(); vigiar();
     },
     agir(c, x) {
       const o = opcoes[sel], l = lugares.find(y => y.id === x);
@@ -894,7 +1140,9 @@ const Nav = (() => {
       else if (c === 'local') { if (achados[+x]) escolherLocal(achados[+x]); }
       else if (c === 'recente') { if (recentes[+x]) usar(recentes[+x]); }
       else if (c === 'apagarrecente') { recentes.splice(+x, 1); gravar('meedrive.recentes', recentes); }
-      else if (c === 'centralizar') { seguindo = true; acompanhar(); desenha(); }
+      else if (c === 'centralizar') { seguindo = true; desenha(); }
+      else if (c === 'recalcular') { ultimaTentativa = 0; refazer(); }
+      else if (c === 'diagnostico') { const t = diario.join('\n') || 'sem registros'; if (N && N.copiar) N.copiar(t); falar('Diagnóstico copiado'); }
       else if (c === 'endereco') buscarEndereco(q);
       else if (c === 'ajustar' && destino) ajustar(destino);
       else if (c === 'pino') confirmarPino(x === 'salvar');
@@ -903,7 +1151,7 @@ const Nav = (() => {
       else if (c === 'aqui' && l) { if (!eu) aviso = 'Esperando o GPS'; else { Object.assign(l, { lat: eu.lat, lon: eu.lon, det: '', var: [] }); salvar(); } editando = null; }
       else if (c === 'buscarpara' && l) { salvando = x; editando = null; aviso = 'Definir ' + l.nome; setTimeout(() => { if ($('#q')) $('#q').focus(); }, 50); }
       else if (c === 'excluir') { lugares = lugares.filter(y => y.id !== x); editando = null; salvar(); }
-      else if (c === 'sel') { sel = +x; pintar(); }
+      else if (c === 'sel') { sel = +x; pintar(); enquadrar(); }
       else if (c === 'iniciar') comecar();
       else if (c === 'parar') encerrar();
       else if (c === 'opcoes') opc = !opc;

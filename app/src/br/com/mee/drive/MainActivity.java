@@ -40,6 +40,9 @@ import java.util.Locale;
 public class MainActivity extends Activity {
     private WebView web;
     private TextToSpeech voz;
+    private volatile boolean abaixar = true;
+    private android.media.AudioFocusRequest foco;
+    private final java.util.concurrent.atomic.AtomicInteger falas = new java.util.concurrent.atomic.AtomicInteger();
     private String capaDe = "", capa = "";
 
     private final BroadcastReceiver fim = new BroadcastReceiver() {
@@ -73,6 +76,17 @@ public class MainActivity extends Activity {
             @Override public void onInit(int estado) {
                 if (estado != TextToSpeech.SUCCESS) return;
                 voz.setLanguage(new Locale("pt", "BR"));
+                // como voz de navegação, a música abaixa sozinha e volta quando a fala termina
+                android.media.AudioAttributes a = new android.media.AudioAttributes.Builder()
+                        .setUsage(android.media.AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+                        .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH).build();
+                voz.setAudioAttributes(a);
+                foco = new android.media.AudioFocusRequest.Builder(android.media.AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK).setAudioAttributes(a).build();
+                voz.setOnUtteranceProgressListener(new android.speech.tts.UtteranceProgressListener() {
+                    @Override public void onStart(String id) { }
+                    @Override public void onDone(String id) { soltarAudio(); }
+                    @Override public void onError(String id) { soltarAudio(); }
+                });
                 voz.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
                         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build());
             }
@@ -252,7 +266,24 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
-        public void falar(String texto) { if (voz != null) voz.speak(texto, TextToSpeech.QUEUE_ADD, null, "mee"); }
+        public void falar(String texto) {
+            if (voz == null) return;
+            if (abaixar && foco != null) ((android.media.AudioManager) getSystemService(AUDIO_SERVICE)).requestAudioFocus(foco);
+            falas.incrementAndGet();
+            if (voz.speak(texto, TextToSpeech.QUEUE_ADD, null, "mee") != TextToSpeech.SUCCESS) soltarAudio();
+        }
+
+        @JavascriptInterface
+        public void abaixarMusica(boolean sim) { abaixar = sim; }
+
+        @JavascriptInterface
+        public void copiar(final String texto) {
+            runOnUiThread(new Runnable() {
+                @Override public void run() {
+                    ((android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(android.content.ClipData.newPlainText("meeDrive", texto));
+                }
+            });
+        }
 
         @JavascriptInterface
         public void cancelarDitado(int pedido) { finishActivity(pedido); }
@@ -369,5 +400,12 @@ public class MainActivity extends Activity {
         public void permitirNotificacoes() {
             startActivity(new Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"));
         }
+    }
+
+    /** devolve o volume da música só depois da última fala da fila */
+    private void soltarAudio() {
+        if (falas.decrementAndGet() > 0) return;
+        falas.set(0);
+        if (foco != null) ((android.media.AudioManager) getSystemService(AUDIO_SERVICE)).abandonAudioFocusRequest(foco);
     }
 }
