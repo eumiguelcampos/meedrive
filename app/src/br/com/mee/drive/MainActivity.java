@@ -222,7 +222,7 @@ public class MainActivity extends Activity {
                     try {
                         java.net.URL u = new java.net.URL(url);
                         if (!url.startsWith("https://") || !java.util.Arrays.asList("overpass.openstreetmap.fr", "overpass-api.de",
-                                "overpass.private.coffee", "nominatim.openstreetmap.org", "viacep.com.br").contains(u.getHost()))
+                                "overpass.private.coffee", "nominatim.openstreetmap.org", "viacep.com.br", "revendedoresapi.anp.gov.br").contains(u.getHost()))
                             throw new SecurityException("servidor não previsto: " + u.getHost());
                         java.net.HttpURLConnection c = (java.net.HttpURLConnection) u.openConnection();
                         c.setConnectTimeout(8000);

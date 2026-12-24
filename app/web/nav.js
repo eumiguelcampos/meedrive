@@ -312,6 +312,86 @@ const Nav = (() => {
     mapa.fitBounds(b, { padding: { top: 80, bottom: Math.round(h * .55), left: 30, right: 30 }, pitch: 0, bearing: 0, duration: 600 });
   }
 
+  // ---------- postos das bandeiras escolhidas (base da ANP guardada no aparelho) ----------
+  const BANDEIRAS = ['BR', 'Ipiranga', 'Shell'];
+  const DISTRIBUIDORA = { BR: /VIBRA|PETROBRAS/i, Ipiranga: /IPIRANGA/i, Shell: /RAIZEN|RAÍZEN|SHELL/i };
+  const UFS = { Acre: 'AC', Alagoas: 'AL', 'Amapá': 'AP', Amazonas: 'AM', Bahia: 'BA', 'Ceará': 'CE', 'Distrito Federal': 'DF', 'Espírito Santo': 'ES', 'Goiás': 'GO', 'Maranhão': 'MA', 'Mato Grosso': 'MT', 'Mato Grosso do Sul': 'MS', 'Minas Gerais': 'MG', 'Pará': 'PA', 'Paraíba': 'PB', 'Paraná': 'PR', Pernambuco: 'PE', 'Piauí': 'PI', 'Rio de Janeiro': 'RJ', 'Rio Grande do Norte': 'RN', 'Rio Grande do Sul': 'RS', 'Rondônia': 'RO', Roraima: 'RR', 'Santa Catarina': 'SC', 'São Paulo': 'SP', Sergipe: 'SE', Tocantins: 'TO' };
+  const embutida = window.POSTOS_BASE || { uf: '', data: '2000-01-01', postos: [] };
+  let bases = ler('meedrive.postos', {}), todos = null, selos = {}, posto = null, sincronizado = 0;
+  function listaPostos() {
+    if (!todos) {
+      const b = Object.assign({}, bases);
+      if (embutida.uf && !(b[embutida.uf] && b[embutida.uf].data > embutida.data)) b[embutida.uf] = embutida;
+      todos = [].concat.apply([], Object.keys(b).map(uf => b[uf].postos));
+    }
+    return todos;
+  }
+  /** uma vez por mês, baixa da ANP o estado onde a pessoa está; o mapa consulta só a cópia local */
+  async function sincronizarPostos() {
+    if (!s.postos || !eu || Date.now() - sincronizado < 6 * 3600000) return;
+    sincronizado = Date.now();
+    try {
+      const r = await (await fetch(`https://photon.komoot.io/reverse?lat=${eu.lat.toFixed(2)}&lon=${eu.lon.toFixed(2)}`)).json();
+      const uf = UFS[((r.features[0] || {}).properties || {}).state];
+      if (!uf) return;
+      const atual = bases[uf] || (embutida.uf === uf ? embutida : null);
+      if (atual && Date.now() - Date.parse(atual.data) < 30 * 86400000) return;
+      // posição já conferida no OpenStreetMap vale mais que a da ANP
+      const conferida = {};
+      listaPostos().forEach(p => { conferida[p[4]] = p; });
+      const lista = [];
+      for (let pagina = 1, total = 1; pagina <= total; pagina++) {
+        const resp = await http(`https://revendedoresapi.anp.gov.br/v1/combustivel?uf=${uf}&numeropagina=${pagina}`);
+        const j = JSON.parse(resp.texto);
+        total = j.searchPageFilter.totalPagina;
+        j.data.forEach(x => {
+          const b = BANDEIRAS.find(n => DISTRIBUIDORA[n].test(x.distribuidora));
+          if (!b) return;
+          const velho = conferida[x.cnpj], nome = x.razaoSocial.replace(/\s+(LTDA|EIRELI|S\/?A)\b.*$/i, '').slice(0, 40);
+          if (velho) return lista.push([velho[0], velho[1], b, velho[3], x.cnpj]);
+          const lat = String(x.latitude).replace(',', '.'), lon = String(x.longitude).replace(',', '.');
+          if (!/\.\d{4}/.test(lat) || !/\.\d{4}/.test(lon) || !(+lat > -34 && +lat < 6 && +lon > -74 && +lon < -34)) return;
+          lista.push([+lat, +lon, b, nome, x.cnpj]);
+        });
+      }
+      if (lista.length < (atual ? atual.postos.length / 2 : 1)) return;      // resposta cortada não apaga a cópia boa
+      bases[uf] = { uf, data: new Date().toISOString().slice(0, 10), postos: lista };
+      todos = null; gravar('meedrive.postos', bases);
+    } catch (e) { /* sem internet: segue com a cópia que tem */ }
+  }
+  /** só os que cabem sem virar mancha: de longe nenhum; de perto, no máximo 12 e sem encostar */
+  function atualizarPostos() {
+    if (!mapa || !window.maplibregl) return;
+    sincronizarPostos();
+    const quero = {};
+    if (s.postos && s.bandeiras.length && !ajuste && s.tela === 'nav' && mapa.getZoom() >= 13.5) {
+      const b = mapa.getBounds(), c = mapa.getCenter();
+      const ocupado = radares.map(r => mapa.project(r.p));
+      listaPostos().filter(p => s.bandeiras.indexOf(p[2]) >= 0 && b.contains([p[1], p[0]]))
+        .sort((x, y) => metros([c.lng, c.lat], [x[1], x[0]]) - metros([c.lng, c.lat], [y[1], y[0]]))
+        .forEach(p => {
+          if (Object.keys(quero).length >= 12) return;
+          const q = mapa.project([p[1], p[0]]);
+          if (ocupado.some(o => Math.hypot(o.x - q.x, o.y - q.y) < 36)) return;
+          ocupado.push(q); quero[p[4]] = p;
+        });
+    }
+    Object.keys(selos).forEach(k => { if (!quero[k]) { selos[k].remove(); delete selos[k]; } });
+    Object.keys(quero).forEach(k => {
+      if (selos[k]) return;
+      const p = quero[k], el = document.createElement('button');
+      el.className = 'posto-mapa'; el.setAttribute('aria-label', 'Posto ' + p[2]); el.innerHTML = `<img src="postos/${p[2]}.png" alt="">`;
+      el.addEventListener('click', e => { e.stopPropagation(); posto = p; s.player = false; desenha(); });
+      selos[k] = new maplibregl.Marker({ element: el }).setLngLat([p[1], p[0]]).addTo(mapa);
+    });
+    if (posto && (!s.postos || s.bandeiras.indexOf(posto[2]) < 0)) posto = null;
+  }
+  function cartaoPosto() {
+    if (!posto) return '';
+    return `<div class="card posto"><header><img src="postos/${posto[2]}.png" alt=""><div><b>${esc(posto[3])}</b><span>${posto[2]}${eu ? ' · ' + dist(metros([eu.lon, eu.lat], [posto[1], posto[0]])) : ''}</span></div><button data-a="fecharposto" aria-label="Fechar">${i('x')}</button></header>
+      <div>${rota ? '<button data-a="irposto:parada">Parar aqui</button>' : ''}<button class="ir" data-a="irposto:destino">${rota ? 'Novo destino' : 'Traçar rota'}</button></div></div>`;
+  }
+
   // ---------- escolher destino ----------
   async function abrirDestino(d) {
     lembrar(d);
@@ -990,6 +1070,7 @@ const Nav = (() => {
   const velocidade = () => !eu || eu.idade > 6 ? null : Math.round(suave);
   const manobraPerto = () => !!(rota && rota.ate !== undefined && rota.ate < Math.max(250, (fixo ? fixo.vel / 3.6 : 0) * 14));
   function painel() {
+    atualizarPostos();
     if (s.tela === 'rotas') { por('#n-topo', ''); por('#n-lado', ''); por('#n-baixo', telaRotas()); return; }
     if (ajuste) {
       por('#n-topo', '<div class="card ajuste">⚠ Posição aproximada<small>Arraste o mapa até o lugar certo</small></div><div class="pino"></div>');
@@ -1011,7 +1092,7 @@ const Nav = (() => {
       <div><button data-a="midia:ant" aria-label="Voltar música">${i('ant')}</button><button class="play" data-a="midia:toca" aria-label="Tocar ou pausar">${i(m.tocando ? 'pausa' : 'play')}</button><button data-a="midia:prox" aria-label="Passar música">${i('prox')}</button></div></div>` : '';
     const resta = rota ? rota.resta || rota.tempo : 0, parado = rota && (rota.desvio || rota.naFalha);
     const sair = `<button class="quad x" data-a="ir:inicio" aria-label="Tela inicial">${i('casa')}</button>`;
-    por('#n-baixo', toca + (parada ? `<button class="card op" data-a="semparada">● ${esc(parada.nome)}<span>✕</span></button>` : '') + (rota
+    por('#n-baixo', cartaoPosto() + toca + (parada ? `<button class="card op" data-a="semparada">● ${esc(parada.nome)}<span>✕</span></button>` : '') + (rota
       ? `<div class="card eta"><b>${parado ? '--:--' : hora(resta)}</b><span>${parado ? '' : minutos(resta) + ' · ' + dist(rota.falta || rota.metros)}</span><button class="quad x" data-a="ir:destinos" aria-label="Parada">＋</button>${rota.aprendida ? '<button class="quad x" data-a="ponto" aria-label="Salvar ponto">●</button>' : ''}${sair}<button class="quad" data-a="parar" aria-label="Encerrar">${i('x')}</button></div>`
       : `<div class="card eta"><button class="para" data-a="${travado() ? 'ir:destinos' : 'digitar'}">${i('ir')}${esc(s.local || (!eu ? 'Procurando local…' : aviso || 'Para onde?'))}</button>${sair}</div>`));
   }
@@ -1118,7 +1199,7 @@ const Nav = (() => {
   return {
     latencia: () => tempos.length ? Math.round(tempos.reduce((a, b) => a + b) / tempos.length) : 0,
     abrir, entender, digitou, telaDestinos, telaRotas, resumo, painel,
-    guiando: () => !!rota, manobraPerto,
+    guiando: () => !!rota, manobraPerto, BANDEIRAS,
     escolhendo: () => { abrir(); setTimeout(enquadrar, 200); },
     sairDaEscolha: () => { if (!rota) seguindo = true; },
     noMapa: () => noMapa,
@@ -1148,6 +1229,8 @@ const Nav = (() => {
       else if (c === 'recente') { if (recentes[+x]) usar(recentes[+x]); }
       else if (c === 'apagarrecente') { recentes.splice(+x, 1); gravar('meedrive.recentes', recentes); }
       else if (c === 'centralizar') { seguindo = true; desenha(); }
+      else if (c === 'fecharposto') posto = null;
+      else if (c === 'irposto' && posto) { const d = { nome: 'Posto ' + posto[2], det: posto[3], lat: posto[0], lon: posto[1] }; posto = null; if (x === 'destino') { rota = null; abrirDestino(d); } else escolherLocal(d); }
       else if (c === 'recalcular') { ultimaTentativa = 0; refazer(); }
       else if (c === 'diagnostico') { const t = diario.join('\n') || 'sem registros'; if (N && N.copiar) N.copiar(t); falar('Diagnóstico copiado'); }
       else if (c === 'endereco') buscarEndereco(q);

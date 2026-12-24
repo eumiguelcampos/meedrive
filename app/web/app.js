@@ -14,7 +14,7 @@ const guardado = ler('meedrive.ajustes', {});
 const s = {
   tela: 'inicio', v: guardado.v || 'carro', cor: guardado.cor || 'Laranja', modo: guardado.trad ? guardado.modo : 'Tradicional',
   instr: guardado.instr || (guardado.voz === false ? 'Desativado' : { Completa: 'Normal', 'Só alertas': 'Apenas alertas' }[guardado.nivel] || 'Menos falante'),
-  volume: guardado.volume || 'Alto', viva: !!guardado.viva, cala: guardado.cala !== false, tocador: guardado.tocador !== false, comb: Object.assign({ carro: 'Combustão', moto: 'Combustão' }, guardado.comb),
+  volume: guardado.volume || 'Alto', postos: !!guardado.postos, bandeiras: guardado.bandeiras || ['BR', 'Ipiranga', 'Shell'], viva: !!guardado.viva, cala: guardado.cala !== false, tocador: guardado.tocador !== false, comb: Object.assign({ carro: 'Combustão', moto: 'Combustão' }, guardado.comb),
   abaixa: guardado.abaixa !== false, alertas: Object.assign({ Radar: true, 'Redução': true, Curvas: true, Serra: true }, guardado.alertas),
   tol: guardado.tol === undefined ? 5 : guardado.tol, bipe: guardado.bipe !== false,
   apps: Object.assign({ WhatsApp: true, Telegram: true, SMS: true, Strava: true, 'Samsung Health': true }, guardado.apps),
@@ -26,7 +26,7 @@ const s = {
   mov: false, pass: false, gps: null, musica: null, acesso: true, atividades: [], chamada: null,
   notif: null, resp: false, rascunho: '', ouvindo: false, versao: N && N.versao ? N.versao() : '', novaVersao: '', consulta: ''
 };
-const salvarAjustes = () => gravar('meedrive.ajustes', { v: s.v, cor: s.cor, instr: s.instr, volume: s.volume, viva: s.viva, cala: s.cala, tocador: s.tocador, comb: s.comb, modo: s.modo, trad: true, abaixa: s.abaixa, alertas: s.alertas, tol: s.tol, bipe: s.bipe, apps: s.apps, pref: s.pref });
+const salvarAjustes = () => gravar('meedrive.ajustes', { v: s.v, cor: s.cor, instr: s.instr, volume: s.volume, postos: s.postos, bandeiras: s.bandeiras, viva: s.viva, cala: s.cala, tocador: s.tocador, comb: s.comb, modo: s.modo, trad: true, abaixa: s.abaixa, alertas: s.alertas, tol: s.tol, bipe: s.bipe, apps: s.apps, pref: s.pref });
 /* tipo: 'manobra', 'alerta' ou nada (resposta a um toque da pessoa, sempre falada) */
 const falar = (t, tipo) => { if (N && t && !(tipo && s.instr === 'Desativado') && !(tipo === 'manobra' && s.instr === 'Apenas alertas')) N.falar(t); };
 const INSTRUCOES = ['Normal', 'Menos falante', 'Apenas alertas', 'Desativado'], VOLUMES = { Baixo: .35, 'Médio': .65, Alto: 1 };
@@ -103,6 +103,8 @@ const T = {
     ${grupo('Alertas', '', `${Object.keys(s.alertas).map(k => `<button class="card op ${s.alertas[k] ? 'on' : ''}" data-a="alerta:${k}">${k}<i class="chave"></i></button>`).join('')}
     <button class="card op ${s.bipe ? 'on' : ''}" data-a="bipe">Apito acima do limite<i class="chave"></i></button>
     <button class="card op" data-a="tol">Tolerância<span>+${s.tol} km/h</span></button>`)}
+    <div class="sec">Postos</div><button class="card op ${s.postos ? 'on' : ''}" data-a="postos">Mostrar postos no mapa<i class="chave"></i></button>
+    <div class="trio bandeiras">${Nav.BANDEIRAS.map(n => `<button class="${s.bandeiras.indexOf(n) >= 0 ? 'on' : ''}" data-a="bandeira:${n}" aria-pressed="${s.bandeiras.indexOf(n) >= 0}"><img src="postos/${n}.png" alt="">${n}</button>`).join('')}</div>
     <div class="sec">Cor</div><div class="cores">${Object.keys(CORES).map(n => `<button class="${s.cor === n ? 'on' : ''}" style="background:${CORES[n][0]}" data-a="cor:${n}" aria-label="${n}"></button>`).join('')}</div>
     ${grupo('Ler notificações', s.acesso ? '' : 'Liberar', `<button class="card op" data-a="permitir">Acesso<span style="color:${s.acesso ? '#4cd27a' : '#ff6b5e'}">${s.acesso ? 'Liberado' : 'Liberar'}</span></button>
     ${Object.keys(s.apps).map(k => `<button class="card op ${s.apps[k] ? 'on' : ''}" data-a="app:${k}">${k}<i class="chave"></i></button>`).join('')}`)}
@@ -224,6 +226,8 @@ function agir(a) {
   else if (c === 'tocador') s.tocador = !s.tocador;
   else if (c === 'player') return player();
   else if (c === 'comb') s.comb[s.v] = x;
+  else if (c === 'postos') s.postos = !s.postos;
+  else if (c === 'bandeira') s.bandeiras = s.bandeiras.indexOf(x) < 0 ? s.bandeiras.concat(x) : s.bandeiras.filter(n => n !== x);
   else if (c === 'pass') s.pass = true;
   else if (c === 'bipe') s.bipe = !s.bipe;
   else if (c === 'abaixa') { s.abaixa = !s.abaixa; if (N && N.abaixarMusica) N.abaixarMusica(s.abaixa); }

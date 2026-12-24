@@ -37,7 +37,13 @@ body{padding:0;gap:0;display:block;height:100vh;overflow:hidden;min-height:0;bac
 .foto{font-size:80px}
 .faixas i{width:44px;height:50px;border-radius:8px;background:#2a2c32;display:grid;place-items:center;flex:none}.faixas i.ok{background:var(--lar)}
 .faixas i svg{width:34px;height:34px;color:#6b6f78;fill:none;stroke:currentColor;stroke-width:2.8;stroke-linecap:round;stroke-linejoin:round}.faixas i.ok svg{color:#fff}
-.radar-mapa{width:38px;height:38px;border-radius:10px;background:#1a1b1e;border:2px solid #fff;display:grid;place-items:center;color:#fff}.radar-mapa svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke-linejoin:round}
+.radar-mapa{width:26px;height:26px;border-radius:7px;background:#1a1b1e;border:2px solid #fff;display:grid;place-items:center;color:#fff}.radar-mapa svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:2.4;stroke-linejoin:round}
+.posto-mapa{width:28px;height:28px;padding:2px;border:0;border-radius:8px;background:#fff;box-shadow:0 1px 4px #000a;z-index:2;overflow:hidden}.posto-mapa img{display:block;width:100%;height:100%;object-fit:contain}
+#nav .posto{pointer-events:auto;margin:0 6px 6px;padding:10px;display:flex;flex-direction:column;gap:10px}
+.posto header{display:flex;align-items:center;gap:12px}.posto header img{width:48px;height:48px;padding:3px;border-radius:12px;background:#fff;flex:none}.posto header div{flex:1;min-width:0;text-align:left}.posto b,.posto span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.posto span{color:#a7aab1}
+.posto header button{width:52px;height:52px;flex:none;border:0;border-radius:14px;background:#2a2c31;color:#fff;display:grid;place-items:center}.posto header svg{width:26px;height:26px}
+.posto>div{display:flex;gap:8px}.posto>div button{flex:1;height:60px;border:0;border-radius:16px;background:#2a2c31;color:#fff;font:700 18px inherit;font-family:inherit}.posto>div .ir{background:var(--lar);color:var(--sobre)}
+.bandeiras button{height:84px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px}.bandeiras img{width:36px;height:36px;border-radius:8px;background:#fff;padding:3px}.trio.bandeiras button.on{background:#1a1b1e;color:#fff;border-color:var(--lar)}.bandeiras button:not(.on){opacity:.45}
 .placa-mapa{width:36px;height:36px;border-radius:50%;background:#fff;border:4px solid #d71f26;color:#000;display:grid;place-items:center;font:800 13px sans-serif}
 .pil.radar svg{fill:none;stroke:currentColor;stroke-width:2;stroke-linejoin:round}
 .pil.alerta{background:#ffab19;color:#111;display:flex;align-items:center;gap:8px;font-size:26px}.pil.alerta span{font-size:17px;font-weight:700;color:#111}
@@ -153,4 +159,4 @@ corpo = '''<div id="fone"><main id="tela"><div id="conteudo"></div>
 <div id="sobre-tela"></div></main></div>'''
 open('web/index.html', 'w', encoding='utf-8', newline='\n').write(
     '<!doctype html>\n<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">\n<style>'
-    + css + extra + '</style></head><body>\n' + corpo + '\n<script>\n' + icones + '</script>\n<script src="config.js"></script>\n<script src="app.js"></script>\n<script src="nav.js"></script>\n</body></html>\n')
+    + css + extra + '</style></head><body>\n' + corpo + '\n<script>\n' + icones + '</script>\n<script src="config.js"></script>\n<script src="postos.js"></script>\n<script src="app.js"></script>\n<script src="nav.js"></script>\n</body></html>\n')
