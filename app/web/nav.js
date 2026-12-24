@@ -254,12 +254,16 @@ const Nav = (() => {
       // qualquer gesto da pessoa (arrastar, pinça, girar) solta o mapa e mostra o botão de centralizar
       const soltar = e => { if (e.originalEvent && seguindo) { seguindo = false; desenha(); } };
       ['dragstart', 'zoomstart', 'rotatestart', 'pitchstart'].forEach(n => mapa.on(n, soltar));
+      // mover a câmera cancela o gesto em andamento: com o dedo no mapa ela fica quieta
+      const caixa = mapa.getCanvasContainer(), dedo = e => { dedos = e.touches ? e.touches.length : e.type === 'mousedown' ? 1 : 0; };
+      ['touchstart', 'touchend', 'touchcancel', 'mousedown'].forEach(n => caixa.addEventListener(n, dedo, { passive: true }));
+      window.addEventListener('mouseup', () => { dedos = 0; });
     };
     document.head.append(css, js);
   }
   const MIRA = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2" fill="currentColor"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg>';
   /* entre um registro do GPS e outro o cursor desliza pela linha com a última velocidade; sem sinal, segue estimado */
-  let fixo = null, quadro = { m: null, lon: null, lat: null, rumo: 0, zoom: 15.5 }, ultimoQuadro = 0, ultimoTraco = 0, andando = false;
+  let fixo = null, quadro = { m: null, lon: null, lat: null, rumo: 0, zoom: 15.5 }, ultimoQuadro = 0, ultimoTraco = 0, andando = false, dedos = 0;
   function noCaminho(m) {
     const A = rota.acumulado, P = rota.pontos;
     let a = 0, z = A.length - 1;
@@ -300,7 +304,7 @@ const Nav = (() => {
       if (rumo !== undefined) quadro.rumo += volta(quadro.rumo, rumo) * Math.min(1, dt * 3);
       quadro.zoom += (zoomAlvo() - quadro.zoom) * Math.min(1, dt * 1.5);
       seta.setLngLat([quadro.lon, quadro.lat]).setRotation(quadro.rumo);
-      if (seguindo && !ajuste) mapa.jumpTo({ center: [quadro.lon, quadro.lat], bearing: quadro.rumo, zoom: quadro.zoom, pitch: 45,
+      if (seguindo && !ajuste && !dedos) mapa.jumpTo({ center: [quadro.lon, quadro.lat], bearing: quadro.rumo, zoom: quadro.zoom, pitch: 45,
         padding: { top: window.innerHeight < 560 ? 60 : 160, bottom: 0, left: 0, right: 0 } });
       if (rota && agora - ultimoTraco > 700 && mapa.getSource('rota')) { ultimoTraco = agora; mapa.getSource('rota').setData(desenhoRotas()); }
     };
@@ -1310,7 +1314,7 @@ const Nav = (() => {
     rota.i = aqui.i;
     const andou = rota.acumulado[aqui.i] + aqui.t * ((rota.acumulado[aqui.i + 1] || 0) - rota.acumulado[aqui.i]);
     if (rota.limites && aqui.d < 40) limite = rota.limites[aqui.i] || 0;
-    if (fixo) fixo.m = aqui.d < 40 ? andou : null;
+    if (fixo && !(fixo.quieto && fixo.m !== null)) fixo.m = aqui.d < 40 ? andou : null;
     if (conferirDesvio(aqui.d, p)) { if (fixo) fixo.m = null; return; }
     if (rota.acumulado[L.length - 1] - andou < 35 && aqui.d < 60) { falar('Você chegou', 'manobra'); return encerrar(); }
     ((rota.variacao && rota.variacao.paradas) || []).forEach((x, k) => {
@@ -1401,7 +1405,11 @@ const Nav = (() => {
       if (g.rumo === undefined || g.vel < 4) g.rumo = eu ? eu.rumo : undefined;
       const primeira = !eu, novo = !eu || eu.lat !== g.lat || eu.lon !== g.lon || g.vel < 3;
       eu = g;
-      if (novo) fixo = { t: Date.now() - (g.idade || 0) * 1000, lon: g.lon, lat: g.lat, vel: g.vel, rumo: g.rumo, m: fixo ? fixo.m : null };
+      // parado, o GPS passeia alguns metros: o cursor só sai do lugar se o ponto sair do raio de erro
+      const quieto = !!fixo && g.vel < 3 && metros([fixo.lon, fixo.lat], [g.lon, g.lat]) < Math.max(s.v === 'a pé' ? 6 : 15, Math.min(40, g.acc || 10));
+      if (fixo) fixo.quieto = quieto;
+      if (quieto) { fixo.vel = 0; fixo.t = Date.now(); }
+      else if (novo) fixo = { t: Date.now() - (g.idade || 0) * 1000, lon: g.lon, lat: g.lat, vel: g.vel, rumo: g.rumo, m: fixo ? fixo.m : null };
       suave = g.vel < 2 || Math.abs(g.vel - suave) > 25 ? g.vel : suave * .4 + g.vel * .6;
       if (primeira && mapa) mapa.jumpTo({ center: [g.lon, g.lat], zoom: 15.5 });
       // sem sinal (túnel): a manobra segue pela posição estimada, sem recalcular
