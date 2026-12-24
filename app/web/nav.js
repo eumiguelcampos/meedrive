@@ -304,22 +304,24 @@ const Nav = (() => {
     }
     return quantas > 1 && quantas < 7 ? { quantas } : null;
   }
-  const GLIFO = { left: '↰', slight_left: '↖', sharp_left: '↰', through: '↑', right: '↱', slight_right: '↗', sharp_right: '↱', reverse: '↶' };
+  /* setas desenhadas, uma caixinha por faixa; faixa com duas direções sobrepõe as duas */
+  const SETA = { through: 'M12 21V4M7 9l5-5 5 5', left: 'M17 21v-8a4 4 0 00-4-4H5M9 5L5 9l4 4', right: 'M7 21v-8a4 4 0 014-4h8M15 5l4 4-4 4',
+    slight_left: 'M16 21v-8L8 5M8 11V5h6', slight_right: 'M8 21v-8l8-8M10 5h6v6', reverse: 'M17 21V9a5 5 0 00-10 0v8M3 13l4 4 4-4' };
+  const caixa = (dirs, ok) => `<i class="${ok ? 'ok' : ''}"><svg viewBox="0 0 24 24">${dirs.map(d => `<path d="${SETA[d.replace('sharp_', '').replace('merge_to_', 'slight_')] || SETA.through}"/>`).join('')}</svg></i>`;
   function faixas(k, tipo) {
     const f = faixasAte(k);
     if (!f) return '';
     const lado = tipo >= 9 && tipo <= 12 || tipo === 18 || tipo === 20 || tipo === 23 ? 'right' : tipo >= 13 && tipo <= 16 || tipo === 19 || tipo === 21 || tipo === 24 ? 'left' : 'through';
     if (f.quantas) {
-      // sem a direção de cada faixa no mapa: mostra quantas são e de que lado ficar, sem inventar setas
+      // sem a direção de cada faixa no mapa: deduz pela manobra (a do lado certo vira, as outras seguem)
       if (lado === 'through') return '';
       const boa = lado === 'left' ? 0 : f.quantas - 1;
-      return '<div class="faixas guia">' + Array.from({ length: f.quantas }, (x, n) => `<i class="${n === boa ? 'ok' : ''}"></i>`).join('')
-        + `<span>Fique à ${lado === 'left' ? 'esquerda' : 'direita'}</span></div>`;
+      const dir = tipo === 10 || tipo === 11 || tipo === 14 || tipo === 15 ? lado : 'slight_' + lado;
+      return '<div class="faixas">' + Array.from({ length: f.quantas }, (x, n) => caixa([n === boa ? dir : 'through'], n === boa)).join('') + '</div>';
     }
     return '<div class="faixas">' + f.setas.map(x => {
-      const d = x.split(';').map(y => y || 'through').map(y => y === 'none' ? 'through' : y);
-      const ok = d.find(y => y.indexOf(lado) >= 0);
-      return `<b class="${ok ? 'ok' : ''}">${GLIFO[ok || d[0]] || '↑'}</b>`;
+      const dirs = (x || 'through').split(';').map(d => d === 'none' || !d ? 'through' : d);
+      return caixa(dirs, dirs.some(d => lado === 'through' ? d === 'through' : d.indexOf(lado) >= 0));
     }).join('') + '</div>';
   }
   function radarAFrente() {

@@ -35,8 +35,8 @@ body{padding:0;gap:0;display:block;height:100vh;overflow:hidden;min-height:0;bac
 .rota span{overflow:hidden}
 .msg{font-size:19px;text-align:center;color:#a7aab1;padding:8px;flex:none}
 .foto{font-size:80px}
-.faixas b{font-size:30px;width:40px;text-align:center;color:#5c5f66}.faixas b.ok{color:#fff}
-.faixas.guia{align-items:center}.faixas.guia i{width:14px;height:34px;border-radius:4px;background:#3a3d44}.faixas.guia i.ok{background:var(--lar)}.faixas.guia span{margin-left:10px;font-size:20px;color:#fff}
+.faixas i{width:44px;height:50px;border-radius:8px;background:#2a2c32;display:grid;place-items:center;flex:none}.faixas i.ok{background:var(--lar)}
+.faixas i svg{width:34px;height:34px;color:#6b6f78;fill:none;stroke:currentColor;stroke-width:2.8;stroke-linecap:round;stroke-linejoin:round}.faixas i.ok svg{color:#fff}
 .radar-mapa{width:34px;height:34px;border-radius:50%;background:#fff;border:4px solid #d8262c;display:grid;place-items:center;color:#111}.radar-mapa b{font:700 13px sans-serif}.radar-mapa svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2}
 .centrar{width:60px;height:60px;padding:0;display:grid;place-items:center;color:var(--lar);pointer-events:auto}.centrar svg{width:32px;height:32px}
 .velocimetro{display:flex;align-items:center;gap:8px;text-align:center}
@@ -105,7 +105,7 @@ body{padding:0;gap:0;display:block;height:100vh;overflow:hidden;min-height:0;bac
  #fone.mais #nav .cats{display:grid;grid-template-columns:1fr 1fr}#fone.mais #nav .cats button{height:60px;font-size:13px}
  #fone.mais #nav .eta .extra{display:grid}#nav .eta{flex-wrap:wrap}
  #nav .manobra{margin:2px 6px 0;padding:2px 10px}#nav .manobra svg{width:30px;height:30px}#nav .manobra b{font-size:22px}#nav .manobra span{font-size:13px}
- #nav .faixas{margin-top:2px;padding-top:2px}#nav .faixas b{font-size:20px;width:28px}
+ #nav .faixas{margin-top:2px;padding-top:2px}#nav .faixas i{width:32px;height:36px}#nav .faixas i svg{width:25px;height:25px}
  #nav .lado{margin-top:6px;gap:4px}#nav .pil{padding:2px 8px}#nav .pil b{font-size:24px}#nav .limite{width:40px;height:40px;font-size:15px}
  #nav .redondinho{width:46px;height:46px}
  #nav .velocimetro{padding:3px 8px}#nav .velocimetro b{font-size:32px}.placa{width:46px;height:46px;border-width:5px;font-size:18px}

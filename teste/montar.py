@@ -12,7 +12,7 @@ const passo = () => { const t = +sessionStorage.t; if (!t) return {fase: '', ver
 window.Mee = {
  estado: () => JSON.stringify({acesso: true, gps: {lat: -23.5614, lon: -46.6559, vel: 0, acc: 8, idade: 1},
    musica: {titulo: 'Estrada do Sol', artista: 'Rafael Lima', fonte: 'Spotify', tocando: true, capa: ''}, mensagens: window.msgs || [], atualizacao: passo()}),
- versao: () => '0.1.10', tocandoChamada: () => !!window.toca, falar() {}, midia() {}, ditar: () => true, cancelarDitado() {},
+ versao: () => '0.1.11', tocandoChamada: () => !!window.toca, falar() {}, midia() {}, ditar: () => true, cancelarDitado() {},
  procurarAtualizacao(m) { setTimeout(() => window.novaVersao('v0.2.0', m), 700); }, atualizar() { sessionStorage.t = Date.now(); }, instalar() { window.instalou = 1; }, sair() {}, tuya() { window.abriuTuya = 1; return true; }, bipe() { window.bipes = (window.bipes || 0) + 1; }, telefone() {}, assistente: () => true, permitirNotificacoes() {}, responder: () => true, chamada() { window.toca = false; }
 };
 </script>
