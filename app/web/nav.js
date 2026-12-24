@@ -964,7 +964,7 @@ const Nav = (() => {
   }
   const telaDestinos = () => `<div class="tela">
     <div class="busca"><button class="redondo" data-a="voltarnav" aria-label="Voltar">${i('volta')}</button>${travado() ? '<button class="card op" data-a="digitar" style="flex:1;min-width:0">Digitar (passageiro)</button>' : `<input id="q" placeholder="Para onde?" autocomplete="off" enterkeyhint="search" value="${esc(q)}">`}<button class="mic" data-a="voz" aria-label="Falar destino">${i('mic')}</button></div>
-    <div class="cats4" ${q ? 'hidden' : ''}>${Object.keys(CATS).filter(c => c !== ((s.comb[s.v] || (s.v === 'patinete' ? 'Elétrico' : '')) === 'Elétrico' ? 'Postos' : s.comb[s.v] ? 'Eletropostos' : '')).map(c => b('cat:' + c, CATS[c][0], c, 'grande ' + (categoria === c ? 'on' : ''))).join('')}</div>
+    <div class="cats4" ${q ? 'hidden' : ''}>${Object.keys(CATS).filter(c => c !== ((s.comb[s.v] || (s.v === 'patinete' ? 'Elétrico' : '')) === 'Elétrico' ? 'Postos' : s.comb[s.v] === 'Híbrido' ? '' : s.comb[s.v] ? 'Eletropostos' : '')).map(c => b('cat:' + c, CATS[c][0], c, 'grande ' + (categoria === c ? 'on' : ''))).join('')}</div>
     <div class="lista" id="sug">${lista()}</div>
     ${travado() || q || categoria || rota ? '' : `<button class="card op" data-a="opcoes">Opções de rota<span>${s.modo}</span></button>`}
     ${opc && !travado() ? `<div class="opc">${['Tradicional', 'Mais rápida', 'Mais curta'].map(m => `<button class="${s.modo === m ? 'on' : ''}" data-a="modo:${m}">${m}</button>`).join('')}</div>` : ''}
@@ -988,6 +988,7 @@ const Nav = (() => {
   const pintado = {};
   const por = (id, html) => { if (pintado[id] !== html) $(id).innerHTML = pintado[id] = html; };
   const velocidade = () => !eu || eu.idade > 6 ? null : Math.round(suave);
+  const manobraPerto = () => !!(rota && rota.ate !== undefined && rota.ate < Math.max(250, (fixo ? fixo.vel / 3.6 : 0) * 14));
   function painel() {
     if (s.tela === 'rotas') { por('#n-topo', ''); por('#n-lado', ''); por('#n-baixo', telaRotas()); return; }
     if (ajuste) {
@@ -1001,8 +1002,13 @@ const Nav = (() => {
       : rota.desvio ? '<div class="card manobra col"><div><i class="girando"></i><div><b>Recalculando…</b></div></div></div>'
       : rota.prox ? `<div class="card manobra col"><div>${flecha(rota.prox.type)}<div><b>${dist(rota.ate)}</b><span>${esc(rota.prox.rua)}</span></div></div>${motor() && rota.ate < 500 ? faixas(rota.prox.indice, rota.prox.type) : ''}</div>` : '');
     const radar = s.alertas.Radar ? radarAFrente() : null, v = velocidade(), al = radar ? null : alertaAtual();
-    por('#n-lado', `<div class="card pil velocimetro ${v !== null && limite && v > limite + s.tol ? 'acima' : ''}"><i class="placa">${limite || '—'}</i><div><b>${v === null ? '--' : v}</b>${v === null ? 'sem GPS' : 'km/h'}</div></div>${radar ? `<div class="card pil radar">${CAMERA}<span>Radar${radar.r.limite ? ' ' + radar.r.limite : ''}<br>${dist(radar.d)}</span></div>` : ''}${al ? `<div class="card pil alerta">⚠<span>${al.texto}${al.m > rota.andou + 30 ? '<br>' + dist(al.m - rota.andou) : ''}</span></div>` : ''}${semGps ? '<div class="card pil alerta">⚠<span>Sem GPS<br>posição estimada</span></div>' : ''}<button class="card redondinho" data-a="voz" aria-label="Comando de voz">${i('mic')}</button>${s.upd && s.upd.fase === 'baixando' ? `<div class="card pil baixa">⬇ ${s.upd.total ? Math.floor(s.upd.baixado * 100 / s.upd.total) + '%' : '…'}</div>` : ''}${seguindo ? '' : `<button class="card redondinho" data-a="centralizar" aria-label="Centralizar">${MIRA}</button>`}`);
-    const toca = s.tocador && s.musica ? `<div class="card tocador"><div><b>${esc(s.musica.titulo)}</b><span>${esc(s.musica.artista || s.musica.fonte || '')}</span></div><button data-a="midia:toca" aria-label="Tocar ou pausar">${i(s.musica.tocando ? 'pausa' : 'play')}</button><button data-a="midia:prox" aria-label="Próxima">${i('prox')}</button></div>` : '';
+    por('#n-lado', `<div class="card pil velocimetro ${v !== null && limite && v > limite + s.tol ? 'acima' : ''}"><i class="placa">${limite || '—'}</i><div><b>${v === null ? '--' : v}</b>${v === null ? 'sem GPS' : 'km/h'}</div></div>${radar ? `<div class="card pil radar">${CAMERA}<span>Radar${radar.r.limite ? ' ' + radar.r.limite : ''}<br>${dist(radar.d)}</span></div>` : ''}${al ? `<div class="card pil alerta">⚠<span>${al.texto}${al.m > rota.andou + 30 ? '<br>' + dist(al.m - rota.andou) : ''}</span></div>` : ''}${semGps ? '<div class="card pil alerta">⚠<span>Sem GPS<br>posição estimada</span></div>' : ''}<button class="card redondinho" data-a="voz" aria-label="Comando de voz">${i('mic')}</button>${s.tocador && s.musica ? `<button class="card redondinho musicaico ${s.player ? 'on' : ''} ${manobraPerto() ? 'apagado' : ''}" data-a="player" aria-label="Música">${i('nota')}</button>` : ''}${s.upd && s.upd.fase === 'baixando' ? `<div class="card pil baixa">⬇ ${s.upd.total ? Math.floor(s.upd.baixado * 100 / s.upd.total) + '%' : '…'}</div>` : ''}${seguindo ? '' : `<button class="card redondinho" data-a="centralizar" aria-label="Centralizar">${MIRA}</button>`}`);
+    // música: só um ícone; o player abre por cima do mapa e recolhe sozinho perto de manobra
+    const perto = manobraPerto(), temMusica = s.tocador && s.musica;
+    if (!temMusica || perto) s.player = false;
+    const m = s.musica;
+    const toca = s.player ? `<div class="card player"><header>${capa(m)}<div><b>${esc(m.titulo)}</b><span>${esc([m.artista, m.fonte].filter(Boolean).join(' · '))}</span></div><button data-a="player" aria-label="Recolher">⌄</button></header>
+      <div><button data-a="midia:ant" aria-label="Voltar música">${i('ant')}</button><button class="play" data-a="midia:toca" aria-label="Tocar ou pausar">${i(m.tocando ? 'pausa' : 'play')}</button><button data-a="midia:prox" aria-label="Passar música">${i('prox')}</button></div></div>` : '';
     const resta = rota ? rota.resta || rota.tempo : 0, parado = rota && (rota.desvio || rota.naFalha);
     const sair = `<button class="quad x" data-a="ir:inicio" aria-label="Tela inicial">${i('casa')}</button>`;
     por('#n-baixo', toca + (parada ? `<button class="card op" data-a="semparada">● ${esc(parada.nome)}<span>✕</span></button>` : '') + (rota
@@ -1112,7 +1118,7 @@ const Nav = (() => {
   return {
     latencia: () => tempos.length ? Math.round(tempos.reduce((a, b) => a + b) / tempos.length) : 0,
     abrir, entender, digitou, telaDestinos, telaRotas, resumo, painel,
-    guiando: () => !!rota,
+    guiando: () => !!rota, manobraPerto,
     escolhendo: () => { abrir(); setTimeout(enquadrar, 200); },
     sairDaEscolha: () => { if (!rota) seguindo = true; },
     noMapa: () => noMapa,
