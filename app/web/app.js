@@ -14,7 +14,7 @@ const guardado = ler('meedrive.ajustes', {});
 const s = {
   tela: 'inicio', v: guardado.v || 'carro', cor: guardado.cor || 'Laranja', modo: guardado.trad ? guardado.modo : 'Tradicional',
   instr: guardado.instr || (guardado.voz === false ? 'Desativado' : { Completa: 'Normal', 'Só alertas': 'Apenas alertas' }[guardado.nivel] || 'Menos falante'),
-  volume: guardado.volume || 'Alto', pedagios: guardado.pedagios !== false, postos: !!guardado.postos, bandeiras: guardado.bandeiras || ['BR', 'Ipiranga', 'Shell'], viva: !!guardado.viva, cala: guardado.cala !== false, tocador: guardado.tocador !== false, comb: Object.assign({ carro: 'Combustão', moto: 'Combustão' }, guardado.comb),
+  volume: guardado.volume || 'Alto', tema: guardado.tema || 'Automático', pedagios: guardado.pedagios !== false, postos: !!guardado.postos, bandeiras: guardado.bandeiras || ['BR', 'Ipiranga', 'Shell'], viva: !!guardado.viva, cala: guardado.cala !== false, tocador: guardado.tocador !== false, comb: Object.assign({ carro: 'Combustão', moto: 'Combustão' }, guardado.comb),
   abaixa: guardado.abaixa !== false, alertas: Object.assign({ Radar: true, 'Redução': true, Curvas: true, Serra: true, 'Pedágio': true, 'Pedágio por voz': true }, guardado.alertas),
   tol: guardado.tol === undefined ? 5 : guardado.tol, bipe: guardado.bipe !== false,
   apps: Object.assign({ WhatsApp: true, Telegram: true, SMS: true, Strava: true, 'Samsung Health': true }, guardado.apps),
@@ -28,7 +28,7 @@ const s = {
 };
 /* preferências novas entram também em quem já tinha as antigas salvas */
 if (guardado.pref) Object.keys(s.pref).forEach(v => { s.pref[v] = Object.assign({ carro: { 'Evitar rodovia': false }, moto: { 'Evitar pedágio': false, 'Evitar balsa': false } }[v] || {}, s.pref[v]); });
-const salvarAjustes = () => gravar('meedrive.ajustes', { v: s.v, cor: s.cor, instr: s.instr, volume: s.volume, pedagios: s.pedagios, postos: s.postos, bandeiras: s.bandeiras, viva: s.viva, cala: s.cala, tocador: s.tocador, comb: s.comb, modo: s.modo, trad: true, abaixa: s.abaixa, alertas: s.alertas, tol: s.tol, bipe: s.bipe, apps: s.apps, pref: s.pref });
+const salvarAjustes = () => gravar('meedrive.ajustes', { v: s.v, cor: s.cor, instr: s.instr, volume: s.volume, tema: s.tema, pedagios: s.pedagios, postos: s.postos, bandeiras: s.bandeiras, viva: s.viva, cala: s.cala, tocador: s.tocador, comb: s.comb, modo: s.modo, trad: true, abaixa: s.abaixa, alertas: s.alertas, tol: s.tol, bipe: s.bipe, apps: s.apps, pref: s.pref });
 /* tipo: 'manobra', 'alerta' ou nada (resposta a um toque da pessoa, sempre falada) */
 const falar = (t, tipo) => { if (N && t && !(tipo && s.instr === 'Desativado') && !(tipo === 'manobra' && s.instr === 'Apenas alertas')) N.falar(t); };
 const INSTRUCOES = ['Normal', 'Menos falante', 'Apenas alertas', 'Desativado'], VOLUMES = { Baixo: .35, 'Médio': .65, Alto: 1 };
@@ -108,6 +108,7 @@ const T = {
     <div class="sec">Postos</div><button class="card op ${s.postos ? 'on' : ''}" data-a="postos">Mostrar postos no mapa<i class="chave"></i></button>
     <div class="trio bandeiras">${Nav.BANDEIRAS.map(n => `<button class="${s.bandeiras.indexOf(n) >= 0 ? 'on' : ''}" data-a="bandeira:${n}" aria-pressed="${s.bandeiras.indexOf(n) >= 0}"><img src="postos/${n}.png" alt="">${n}</button>`).join('')}</div>
     <div class="sec">Pedágios</div><button class="card op ${s.pedagios ? 'on' : ''}" data-a="pedagios">Mostrar pedágios no mapa<i class="chave"></i></button>${Nav.freeflow()}
+    <div class="sec">Aparência</div><div class="trio">${['Claro', 'Escuro', 'Automático'].map(t => `<button class="${s.tema === t ? 'on' : ''}" data-a="tema:${t}">${t}</button>`).join('')}</div>
     <div class="sec">Cor</div><div class="cores">${Object.keys(CORES).map(n => `<button class="${s.cor === n ? 'on' : ''}" style="background:${CORES[n][0]}" data-a="cor:${n}" aria-label="${n}"></button>`).join('')}</div>
     ${grupo('Ler notificações', s.acesso ? '' : 'Liberar', `<button class="card op" data-a="permitir">Acesso<span style="color:${s.acesso ? '#4cd27a' : '#ff6b5e'}">${s.acesso ? 'Liberado' : 'Liberar'}</span></button>
     ${Object.keys(s.apps).map(k => `<button class="card op ${s.apps[k] ? 'on' : ''}" data-a="app:${k}">${k}<i class="chave"></i></button>`).join('')}`)}
@@ -126,7 +127,7 @@ function sobreposta() {
     ${s.rascunho ? `<div class="msg">“${esc(s.rascunho)}”</div><div class="dupla">${b('responder', 'mic', 'Refazer')}${b('enviar', 'ir', 'Enviar', 'grande on')}</div>`
       : `<div class="dupla">${b('ouvir', 'play', 'Ouvir')}${m.responde ? b('resp', 'mic', 'Responder', 'grande on') : ''}</div>`}
     ${s.resp && !s.rascunho ? `<div class="rapidas">${b('responder', '', 'Falar', ' ')}${['Estou a caminho', 'Chego em 10 min', 'Te ligo depois'].map(t => `<button data-a="rapida:${t}">${t}</button>`).join('')}
-      ${travado() ? '<button data-a="pass">Sou passageiro</button>' : '<input class="card" id="teclado" placeholder="Escrever" enterkeyhint="send" style="height:64px;color:#fff;padding:0 16px;font:inherit">'}</div>` : ''}</div>`;
+      ${travado() ? '<button data-a="pass">Sou passageiro</button>' : '<input class="card" id="teclado" placeholder="Escrever" enterkeyhint="send" style="height:64px;color:var(--t-fff);padding:0 16px;font:inherit">'}</div>` : ''}</div>`;
 }
 
 /* só reescreve o que mudou, para o botão não sumir debaixo do dedo */
@@ -141,7 +142,27 @@ function trocar(chave, el, html) {
   feito[chave + 'tela'] = s.tela;
   if (mesma) ['.tela', '.lista'].forEach((q, k) => { const e = el.querySelector(q); if (e) e.scrollTop = antes[k]; });
 }
+/* hora do nascer e do pôr do sol onde a pessoa está (sem posição: 6h e 18h) */
+function deDia(quando) {
+  const g = s.gps, hora = quando.getHours() + quando.getMinutes() / 60;
+  if (!g || !g.lat) return hora >= 6 && hora < 18;
+  const rad = Math.PI / 180, ano = new Date(quando.getFullYear(), 0, 0), dia = Math.round((quando - ano) / 86400000);
+  const declinacao = -23.44 * rad * Math.cos(2 * Math.PI * (dia + 10) / 365);
+  const angulo = Math.acos(Math.max(-1, Math.min(1, (Math.sin(-.83 * rad) - Math.sin(g.lat * rad) * Math.sin(declinacao)) / (Math.cos(g.lat * rad) * Math.cos(declinacao))))) / rad;
+  const meioDia = 12 - g.lon / 15 - quando.getTimezoneOffset() / 60;
+  return hora > meioDia - angulo / 15 && hora < meioDia + angulo / 15;
+}
+let claroAtual = null;
+function aplicarTema() {
+  const claro = s.tema === 'Claro' || s.tema === 'Automático' && deDia(new Date());
+  if (claro === claroAtual) return;
+  claroAtual = claro;
+  document.documentElement.classList.toggle('claro', claro);
+  if (N && N.tema) N.tema(claro);
+  Nav.tema(claro);
+}
 function desenha() {
+  aplicarTema();
   const f = $('#fone');
   f.dataset.v = s.v;
   f.style.setProperty('--lar', CORES[s.cor][0]);
@@ -231,6 +252,7 @@ function agir(a) {
   else if (c === 'comb') s.comb[s.v] = x;
   else if (c === 'postos') s.postos = !s.postos;
   else if (c === 'pedagios') s.pedagios = !s.pedagios;
+  else if (c === 'tema') s.tema = x;
   else if (c === 'bandeira') s.bandeiras = s.bandeiras.indexOf(x) < 0 ? s.bandeiras.concat(x) : s.bandeiras.filter(n => n !== x);
   else if (c === 'pass') s.pass = true;
   else if (c === 'bipe') s.bipe = !s.bipe;

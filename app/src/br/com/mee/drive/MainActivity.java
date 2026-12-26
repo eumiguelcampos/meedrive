@@ -1,5 +1,6 @@
 package br.com.mee.drive;
 
+import android.view.View;
 import android.Manifest;
 import android.app.Activity;
 import android.content.BroadcastReceiver;
@@ -288,6 +289,21 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void abaixarMusica(boolean sim) { abaixar = sim; }
+
+        @JavascriptInterface
+        public void tema(final boolean claro) {
+            runOnUiThread(new Runnable() {
+                @Override public void run() {
+                    int cor = claro ? 0xfff1f2f5 : 0xff0d0e10;
+                    getWindow().setStatusBarColor(cor);
+                    getWindow().setNavigationBarColor(cor);
+                    web.setBackgroundColor(cor);
+                    int icones = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                    View d = getWindow().getDecorView();
+                    d.setSystemUiVisibility(claro ? d.getSystemUiVisibility() | icones : d.getSystemUiVisibility() & ~icones);
+                }
+            });
+        }
 
         @JavascriptInterface
         public void ajustarVoz(double v, boolean viva, boolean cala) { volume = (float) v; vivaVoz = viva; calarEmChamada = cala; }

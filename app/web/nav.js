@@ -201,7 +201,26 @@ const Nav = (() => {
   }
   // ---------- mapa ----------
   const corDestaque = () => CORES[s.cor][0];
-  const corRota = () => ['match', ['get', 'tipo'], 'sel', corDestaque(), 'feita', '#a9adb6', '#777c85'];
+  const corRota = () => ['match', ['get', 'tipo'], 'sel', corDestaque(), 'feita', tinta().feita, tinta().outra];
+  let claro = false;
+  const MAPA = { escuro: { fundo: '#17191d', agua: '#1d2c38', locais: '#353a42', medias: '#474d57', principais: '#5a606b', nome: '#c2c7cf', feita: '#a9adb6', outra: '#777c85', ligacao: '#c2c7cf', seta: '#fff', borda: '#000', destino: '#ffffff' },
+    claro: { fundo: '#eef0f2', agua: '#b4d3ec', locais: '#d4d8de', medias: '#bcc1ca', principais: '#a3a9b5', nome: '#33373f', feita: '#70757f', outra: '#8d94a1', ligacao: '#4a4f59', seta: '#15171a', borda: '#fff', destino: '#15171a' } };
+  const tinta = () => MAPA[claro ? 'claro' : 'escuro'];
+  function tema(novo) { claro = novo; tingir(); }
+  function tingir() {
+    if (!mapa || !mapa.getLayer || !mapa.getLayer('nomes')) return;
+    const t = tinta();
+    mapa.setPaintProperty('fundo', 'background-color', t.fundo);
+    ['agua'].forEach(n => mapa.setPaintProperty(n, 'fill-color', t.agua));
+    ['locais', 'medias', 'principais'].forEach(n => mapa.setPaintProperty(n, 'line-color', t[n]));
+    mapa.setPaintProperty('nomes', 'text-color', t.nome);
+    mapa.setPaintProperty('nomes', 'text-halo-color', t.fundo);
+    mapa.setPaintProperty('ligacao', 'line-color', t.ligacao);
+    mapa.setPaintProperty('rota', 'line-color', corRota());
+    const p = seta && seta.getElement().querySelector('path');
+    if (p) { p.style.fill = t.seta; p.style.stroke = t.borda; }
+    pintar();
+  }
   const linhaGeo = (tipo, c) => ({ type: 'Feature', properties: { tipo }, geometry: { type: 'LineString', coordinates: c } });
   /* a parte já percorrida fica cinza; no desvio, a rota velha apaga e um tracejado liga até onde a pessoa está */
   function desenhoRotas() {
@@ -250,7 +269,7 @@ const Nav = (() => {
       el.innerHTML = '<svg viewBox="0 0 40 44" style="width:40px;height:44px"><path d="M20 2l18 40-18-9-18 9z" style="fill:#fff;stroke:#000"/></svg>';
       el.style.zIndex = 5;
       seta = new maplibregl.Marker({ element: el, rotationAlignment: 'map' }).setLngLat(mapa.getCenter()).addTo(mapa);
-      mapa.on('load', () => { pintar(); animar(); centrarAjuste(); });
+      mapa.on('load', () => { tingir(); animar(); centrarAjuste(); });
       // qualquer gesto da pessoa (arrastar, pinça, girar) solta o mapa e mostra o botão de centralizar
       const soltar = e => { if (e.originalEvent && seguindo) { seguindo = false; desenha(); } };
       ['dragstart', 'zoomstart', 'rotatestart', 'pitchstart'].forEach(n => mapa.on(n, soltar));
@@ -318,7 +337,7 @@ const Nav = (() => {
     const ponto = (p, cor) => new maplibregl.Marker({ color: cor, scale: .8 }).setLngLat([p.lon, p.lat]).addTo(mapa);
     const selo = (classe, html, p) => { const el = document.createElement('div'); el.className = classe; el.innerHTML = html; return new maplibregl.Marker({ element: el }).setLngLat(p).addTo(mapa); };
     marcos = [];
-    if (destino && destino.lat && !ajuste) marcos.push(ponto(destino, '#ffffff'));
+    if (destino && destino.lat && !ajuste) marcos.push(ponto(destino, tinta().destino));
     if (parada) marcos.push(ponto(parada, corDestaque()));
     radares.forEach(r => marcos.push(selo('radar-mapa', CAMERA, r.p)));
     // plaquinha só onde o limite da via muda
@@ -1392,7 +1411,7 @@ const Nav = (() => {
   return {
     latencia: () => tempos.length ? Math.round(tempos.reduce((a, b) => a + b) / tempos.length) : 0,
     abrir, entender, digitou, telaDestinos, telaRotas, resumo, painel,
-    guiando: () => !!rota, manobraPerto, BANDEIRAS, freeflow,
+    tema, guiando: () => !!rota, manobraPerto, BANDEIRAS, freeflow,
     escolhendo: () => { abrir(); setTimeout(enquadrar, 200); },
     sairDaEscolha: () => { if (!rota) seguindo = true; },
     noMapa: () => noMapa,

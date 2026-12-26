@@ -164,6 +164,36 @@ body{padding:0;gap:0;display:block;height:100vh;overflow:hidden;min-height:0;bac
 corpo = '''<div id="fone"><main id="tela"><div id="conteudo"></div>
 <div id="nav" hidden><div id="mapa"></div><div id="n-topo" class="sobre"></div><div id="n-lado" class="lado sobre"></div><div id="n-baixo" class="baixo sobre"></div></div>
 <div id="sobre-tela"></div></main></div>'''
+import re
+FUNDOS = {'#050506': '#e9eaee', '#0d0e10': '#f1f2f5', '#0d0e10f2': '#f1f2f5f5', '#0d0e10b3': '#f1f2f5c4', '#0a0a0cf2': '#f1f2f5f5', '#141518f5': '#fffffff5',
+          '#1a1b1e': '#ffffff', '#1a1b1ee6': '#ffffffea', '#1f2024': '#e9ebef', '#2a2c31': '#e3e5ea', '#2b2d32': '#e3e5ea', '#2a2c32': '#e3e5ea', '#33353b': '#dde0e6',
+          '#3a3c42': '#cdd1d9', '#43464d': '#c3c7d0', '#2c2e33': '#d5d8de', '#555b66': '#b9bdc6', '#555': '#b9bdc6', '#3b2a24': '#ffe4d6', '#2b1d17': '#ffe4d6', '#2a1210': '#fde0dd'}
+TEXTOS = {'#fff': '#15171a', '#a7aab1': '#565b64', '#c9cbd0': '#3a3e46', '#d5d7db': '#2c3036', '#8b9098': '#6a6f78', '#5c5f66': '#70757e', '#6b6f78': '#8a8f98'}
+PLACAS = ('.placa', '.limite', '.posto-mapa', '.pedagio-mapa', '.radar-mapa', '.posto header img', '.bandeiras img', '#sair', '.cores')
+claro, escuro = {}, {}
+def var(prefixo, cor, tabela):
+    nome = '--%s-%s' % (prefixo, cor[1:])
+    escuro[nome] = cor; claro[nome] = tabela[cor]
+    return 'var(%s)' % nome
+def pintar(regra):
+    seletor, corpo = regra.group(1), regra.group(2)
+    if any(x in seletor for x in PLACAS): return regra.group(0)
+    fundo = ';'.join(d for d in corpo.split(';') if d.strip().startswith('background'))
+    colorido = bool(re.search(r'var\(--(lar|verm)\)|#(2bb24c|1f9d48|d71f26|ffab19|8d6bff|ffd23f|e5271b)', fundo))
+    saida = []
+    for d in corpo.split(';'):
+        prop, _, valor = d.partition(':')
+        p = prop.strip()
+        if p == 'color':
+            if not colorido: valor = re.sub(r'#[0-9a-fA-F]{3,8}\b', lambda m: var('t', m.group(0).lower(), TEXTOS) if m.group(0).lower() in TEXTOS else m.group(0), valor)
+        elif p.startswith(('background', 'border', '--card', '--linha', 'box-shadow')):
+            valor = re.sub(r'#[0-9a-fA-F]{3,8}\b', lambda m: var('f', m.group(0).lower(), FUNDOS) if m.group(0).lower() in FUNDOS else m.group(0), valor)
+        saida.append(prop + (_ + valor if _ else ''))
+    return seletor + '{' + ';'.join(saida) + '}'
+tudo = re.sub(r'([^{}]+)\{([^{}]*)\}', pintar, css + extra)
+tudo = (':root{%s}\nhtml.claro{%s}\n' % (';'.join('%s:%s' % x for x in escuro.items()), ';'.join('%s:%s' % x for x in claro.items()))
+        + tudo + '\n#fone{color:var(--t-fff)}html.claro body{background:#e9eaee}html.claro .marca img,html.claro .sobre-mee img{filter:brightness(0)}\n')
+escuro.setdefault('--t-fff', '#fff')
 open('web/index.html', 'w', encoding='utf-8', newline='\n').write(
     '<!doctype html>\n<html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">\n<style>'
-    + css + extra + '</style></head><body>\n' + corpo + '\n<script>\n' + icones + '</script>\n<script src="config.js"></script>\n<script src="postos.js"></script>\n<script src="pedagio.js"></script>\n<script src="pedagios.js"></script>\n<script src="app.js"></script>\n<script src="nav.js"></script>\n</body></html>\n')
+    + tudo + '</style></head><body>\n' + corpo + '\n<script>\n' + icones + '</script>\n<script src="config.js"></script>\n<script src="postos.js"></script>\n<script src="pedagio.js"></script>\n<script src="pedagios.js"></script>\n<script src="app.js"></script>\n<script src="nav.js"></script>\n</body></html>\n')
